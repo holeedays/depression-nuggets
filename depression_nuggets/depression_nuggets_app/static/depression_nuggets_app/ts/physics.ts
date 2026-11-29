@@ -24,7 +24,7 @@ export const LAYER: {
     NON_MOVING: Object.freeze(0),
     MOVING: Object.freeze(1),
     NUM_OBJ_LAYERS: Object.freeze(2)
-}
+};
 
 // wrappers to convert jolt vectors/quats to three vectors/quats and vice versa
 export function getThreeVec3(joltVec3: JOLT.Vec3 | JOLT.RVec3): THREE.Vector3 {
@@ -43,6 +43,15 @@ export function getThreeQuat(joltQuat: JOLT.Quat): THREE.Quaternion {
 export function getJoltQuat(threeQuat: THREE.Quaternion): JOLT.Quat {
     return new Jolt.Quat(threeQuat.x, threeQuat.y, threeQuat.z, threeQuat.w);
 }
+// makes a copy of a jolt vec3, rvec3, and quat
+export function copy(joltTransform: JOLT.Vec3 | JOLT.RVec3 | JOLT.Quat): JOLT.Vec3 | JOLT.RVec3 | JOLT.Quat {
+    if (joltTransform instanceof(Jolt.Vec3))
+        return new Jolt.Vec3(joltTransform.GetX(), joltTransform.GetY(), joltTransform.GetZ());
+    else if (joltTransform instanceof(Jolt.RVec3))
+        return new Jolt.RVec3(joltTransform.GetX(), joltTransform.GetY(), joltTransform.GetZ());
+    else 
+        return new Jolt.Quat(joltTransform.GetX(), joltTransform.GetY(), joltTransform.GetZ(), joltTransform.GetW());
+}
 
 // master class that enables the physics
 export class Physics {
@@ -57,6 +66,7 @@ export class Physics {
         this.timeDelta = timeDelta;
     }
 
+    // umbrella fn to setup the jolt physics system
     public async init(): Promise<void> {
         Jolt = await initJolt();
         this.initPhysics();
@@ -101,7 +111,9 @@ export class Physics {
         const BP_LAYER_NON_MOVING: JOLT.BroadPhaseLayer = new Jolt.BroadPhaseLayer(0);
         const BP_LAYER_MOVING: JOLT.BroadPhaseLayer = new Jolt.BroadPhaseLayer(1);
         const NUM_BROAD_PHASE_LAYERS: number = 2;
-        let bpInterface: JOLT.BroadPhaseLayerInterfaceTable = new Jolt.BroadPhaseLayerInterfaceTable(LAYER.NUM_OBJ_LAYERS, NUM_BROAD_PHASE_LAYERS);
+        let bpInterface: JOLT.BroadPhaseLayerInterfaceTable = new Jolt.BroadPhaseLayerInterfaceTable(
+            LAYER.NUM_OBJ_LAYERS, NUM_BROAD_PHASE_LAYERS
+        );
         bpInterface.MapObjectToBroadPhaseLayer(LAYER.NON_MOVING, BP_LAYER_NON_MOVING);
         bpInterface.MapObjectToBroadPhaseLayer(LAYER.MOVING, BP_LAYER_MOVING);  
 
@@ -135,16 +147,6 @@ export class Physics {
         this.jolt.Step(this.timeDelta.current, numSteps);
     }
 
-    // adds the body to the physics scene
-    public addPhysicsBody(body: JOLT.Body): void {
-        if (this.bodyInterface === null) {
-            console.warn("Body interface hasn't been initialized");
-            return;
-        }
-
-        this.bodyInterface.AddBody(body.GetID(), Jolt.EActivation_Activate);
-    }
-
     // sets a physics body to static, preventing any physics to it (though it still is in the simulation)
     public pausePhysicsBody(body: JOLT.Body): void {
         if (this.bodyInterface === null) {
@@ -152,32 +154,16 @@ export class Physics {
             return;
         }
 
-        this.bodyInterface.SetMotionType(body.GetID(), Jolt.EMotionType_Static, JOLT.EActivation_DontActivate);
+        this.bodyInterface.SetMotionType(body.GetID(), Jolt.EMotionType_Static, Jolt.EActivation_DontActivate);
     }
 
-    // sets te physics body back to dynamic, allowing the physics body to behave like any dynamic object
-    public resumePhysicsBody(body: JOLT.Body): void {
-        if (this.bodyInterface === null) {
-            console.warn("Body interface hasn't been initialized");
-            return;
-        }
+    /*
+        sets a physics body to dynamic (because kinematic objs can still phase through static/kinematic objs) while setting
+        the gravity factor to 0 (only dynamic type phsyics objects have gravity)
 
-        this.bodyInterface.SetMotionType(body.GetID(), Jolt.EMotionType_Dynamic, JOLT.EActivation_Activate);
-    }
-
-    // removes the physics body from the simulation and sends it to garbage collection
-    public removePhysicsBody(body: JOLT.Body): void {
-        if (this.bodyInterface === null) {
-            console.warn("Body interface hasn't been initialized");
-            return;
-        }
-
-        this.bodyInterface.RemoveBody(body.GetID());
-        JOLT.destroy(body);
-    }
-
-    // manually updates a physics body and chooses whether to activate the physics body or not
-    public overridePhysicsBody(body: JOLT.Body, position: JOLT.RVec3, rotation: JOLT.Quat, activatePhysics: boolean): void {
+        this allows us to modify the object's velocity/force/etc 
+    */
+    public pausePhysicsBodyPartial(body: JOLT.Body): void {
         if (this.bodyInterface === null) {
             console.warn("Body interface hasn't been initialized");
             return;
@@ -185,12 +171,419 @@ export class Physics {
 
         // get the body ID
         const bodyID: JOLT.BodyID = body.GetID();
-        // get the target activation based on the passed boolean
-        const targetActivation: number = activatePhysics ? Jolt.EActivation_Activate : Jolt.EActivation_DontActivate;
+
+        // set the motion type
+        this.bodyInterface.SetMotionType(bodyID, Jolt.EMotionType_Dynamic, Jolt.EActivation_Activate);
+        // remove any gravity
+        this.bodyInterface.SetGravityFactor(bodyID, 0);
+    }
+
+    // sets the physics body back to dynamic and gravity factor back to normal, allowing normal physics to occur
+    public resumePhysicsBody(body: JOLT.Body): void {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface hasn't been initialized");
+            return;
+        }
+
+        // get the body ID
+        const bodyID: JOLT.BodyID = body.GetID();
+
+        // set the motion type
+        this.bodyInterface.SetMotionType(bodyID, Jolt.EMotionType_Dynamic, Jolt.EActivation_Activate);
+        // add back any gravity if it was removed previously
+        this.bodyInterface.SetGravityFactor(bodyID, 1);
+    }
+
+    // removes the physics body from the simulation 
+    public removePhysicsBody(body: JOLT.Body): void {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface hasn't been initialized");
+            return;
+        }
+
+        // get the body ID
+        const bodyID: JOLT.BodyID = body.GetID();
+        // remove the body from the simulation
+        this.bodyInterface.RemoveBody(bodyID);
+    }
+
+    public addPhysicsBody(body: JOLT.Body): void {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface hasn't been initialized");
+            return;
+        }
+
+        // get the body ID
+        const bodyID: JOLT.BodyID = body.GetID();
+        // add the body back to the simulation
+        this.bodyInterface.AddBody(bodyID, Jolt.EActivation_Activate);
+    }
+
+    /*
+        manually updates a physics body but not through physics means (e.g. we are updating the position and rotation
+        of the object instead of applying velocity/angular velocity/or force)
+
+        furthermore these overrides body do not activate the physics body, it remains asleep or becomes asleep if it
+        hasn't been before
+    */
+    public overridePhysicsBodyNonPhysics(
+        body: JOLT.Body, 
+        position: JOLT.RVec3 | null, 
+        rotation: JOLT.Quat | null, 
+    ): void {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface hasn't been initialized");
+            return;
+        }
+
+        // get the body ID
+        const bodyID: JOLT.BodyID = body.GetID();
+        
+        // create an array to hold any RVec3's and Quats we have to garbage collect
+        const cleanUpQueue: (JOLT.RVec3 | JOLT.Quat)[] = [];
 
         // set position and rotation of the body
-        this.bodyInterface.SetPosition(bodyID, position, targetActivation);
-        this.bodyInterface.SetRotation(bodyID, rotation, targetActivation);
+        if (position !== null) {
+            this.bodyInterface.SetPosition(bodyID, position, Jolt.EActivation_DontActivate);
+            cleanUpQueue.push(position);
+        }
+        if (rotation !== null) {
+            this.bodyInterface.SetRotation(bodyID, rotation, Jolt.EActivation_DontActivate);
+            cleanUpQueue.push(rotation);
+        }
+
+        // send any of the vec3's and quats to garbage collection (SetPosition and SetRotation are pass by value so 
+        // destroying these structs will not affect anything)
+        this.cleanUp(...cleanUpQueue);
+    }
+
+    // overrides a physics body by modifying its physics related properties
+    public overridePhysicsBody(
+        body: JOLT.Body,
+        velocity: JOLT.Vec3 | null,
+        angularVelocity: JOLT.Vec3 | null,
+        force: JOLT.Vec3 | null,
+        preserveGravity: boolean
+    ): void {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface hasn't been initialized");
+            return;
+        }
+
+        // get the body ID
+        const bodyID: JOLT.BodyID = body.GetID();
+
+        // create an array to hold any vec3's we have to garbage collect
+        const cleanUpQueue: JOLT.Vec3[] = [];
+
+        if (velocity !== null) {
+
+            // create a var to hold a copy of the velocity vector
+            const sampledVelocity: JOLT.Vec3 = copy(velocity) as JOLT.Vec3;
+            // if the preserve gravity boolean was set, then we add the current y velocity
+            // to the sampled velocity
+            if (preserveGravity) {
+                const currentBodyVelocity: JOLT.Vec3 = body.GetLinearVelocity();
+                sampledVelocity.SetY(sampledVelocity.GetY() + currentBodyVelocity.GetY());
+            }
+
+            // get the non clipping velocity 
+            const nonClippingVelocity: JOLT.Vec3 = this.getNonClippingVelocity(body, sampledVelocity);
+            // set the linear velocity of the body
+            this.bodyInterface.SetLinearVelocity(bodyID, nonClippingVelocity);
+            // this.bodyInterface.SetLinearVelocity(bodyID, velocity);
+            // send the vectors to garbage collections
+            cleanUpQueue.push(nonClippingVelocity, velocity, sampledVelocity);
+        }
+
+        /*
+            NOTE: I've not yet set any ways to get an angular velocity or force without causing clipping
+            that will be set up later on if needed
+        */
+        if (angularVelocity !== null) {
+            this.bodyInterface.SetAngularVelocity(bodyID, angularVelocity);
+            cleanUpQueue.push(angularVelocity);
+        }
+        if (force !== null) {
+            this.bodyInterface.AddForce(bodyID, force, Jolt.EActivation_Activate);
+            cleanUpQueue.push(force);
+        }
+
+        // garbage collect the vec3's
+        this.cleanUp(...cleanUpQueue);
+    }
+
+    /*
+        checks how far the body can move before hitting something, then checks the leftover sliding movement again
+        (e.g. sliding along one wall could lead into another wall)
+        adds the allowed movement from each check into one final velocity
+    */
+    private getNonClippingVelocity(body: JOLT.Body, currentVelocity: JOLT.Vec3, checkIterations: number = 8): JOLT.Vec3 {
+        // if there's no valid frame duration, we can't calculate a distance to cast
+        // return a copy because the caller will garbage collect the returned vector
+        if (!Number.isFinite(this.timeDelta.current) || this.timeDelta.current <= 0)
+            return copy(currentVelocity) as JOLT.Vec3;
+        // get the relevant transforms and properties of the jolt body
+        const bodyShape: JOLT.Shape = body.GetShape();
+        const bodyWorldRot: JOLT.Quat = copy(body.GetRotation()) as JOLT.Quat;
+        const bodyWorldPos: JOLT.RVec3 = copy(body.GetCenterOfMassPosition()) as JOLT.RVec3;
+        const bodyID: JOLT.BodyID = body.GetID();
+
+        // create a vector3 that holds the sum of all the truncated and sliding velocities throughout the iterations
+        const resultantVelocity: JOLT.Vec3 = new Jolt.Vec3(0, 0, 0);
+        // holds the remaining movement that we still need to check for collisions
+        let targetVelocity: JOLT.Vec3 = copy(currentVelocity) as JOLT.Vec3;
+
+        // run our shape casting simulation by the given number of iterations
+        for (let i = 0; i < checkIterations; i++) {
+            // split the remaining movement into movement before the hit and sliding movement after it
+            const results: {
+                truncatedVelocity: JOLT.Vec3, slidingVelocity: JOLT.Vec3
+            } | null = this.getNonClippingVelocityComponents(
+                bodyShape,
+                bodyWorldRot,
+                bodyWorldPos,
+                bodyID,
+                targetVelocity
+            );
+
+            // no blocking hit means the remaining movement is clear; add it after the loop
+            if (results === null) 
+                break;
+
+            // destructure the velocities from the result
+            const {truncatedVelocity, slidingVelocity} = results;
+            
+            // this portion reaches just before the hit, so we can add it to the allowed movement
+            resultantVelocity.Set(
+                resultantVelocity.GetX() + truncatedVelocity.GetX(),
+                resultantVelocity.GetY() + truncatedVelocity.GetY(),
+                resultantVelocity.GetZ() + truncatedVelocity.GetZ(),
+            );
+            // get the truncated velocity in terms of per frame instead of per second
+            const truncatedVelocityPerFrame: JOLT.Vec3 = (copy(truncatedVelocity) as JOLT.Vec3).Mul(this.timeDelta.current);
+            // move our copied position to where the body would be just before the hit
+            // the next cast starts here; this doesn't move the actual physics body yet
+            bodyWorldPos.Set(
+                bodyWorldPos.GetX() + truncatedVelocityPerFrame.GetX(),
+                bodyWorldPos.GetY() + truncatedVelocityPerFrame.GetY(),
+                bodyWorldPos.GetZ() + truncatedVelocityPerFrame.GetZ(),
+            );
+
+            // send unused objects to garbage collection
+            this.cleanUp(truncatedVelocity, truncatedVelocityPerFrame, targetVelocity);
+
+            // check the leftover slide next, since another wall could block that movement too
+            targetVelocity = slidingVelocity;
+
+            // if the body isn't moving anymore, just don't waste more memory trying to cast and break the cycle early
+            if (targetVelocity.IsNearZero())
+                break;
+
+            // if we used every check and still hit something, discard the unchecked leftover movement
+            // keep the movement we already confirmed was allowed in resultantVelocity
+            if (i === checkIterations - 1)
+                targetVelocity.Set(0, 0, 0);
+        }
+
+        // finally add the target velocity to the resultant velocity
+        resultantVelocity.Set(
+            resultantVelocity.GetX() + targetVelocity.GetX(),
+            resultantVelocity.GetY() + targetVelocity.GetY(),
+            resultantVelocity.GetZ() + targetVelocity.GetZ(),
+        );
+
+        // garbage collect any remaining objs
+        this.cleanUp(bodyWorldPos, bodyWorldRot, targetVelocity);
+
+        return resultantVelocity;
+    }
+
+    /*
+        casts the shape along this frame's movement and finds the closest hit that blocks it
+        returns the velocity before the hit and the leftover velocity that can slide along the surface
+        returns null if nothing blocks the movement
+    */
+    private getNonClippingVelocityComponents(
+        shape: JOLT.Shape,
+        rotation: JOLT.Quat,
+        position: JOLT.RVec3,
+        ID: JOLT.BodyID,
+        currentVelocity: JOLT.Vec3
+    ): {
+        truncatedVelocity: JOLT.Vec3, slidingVelocity: JOLT.Vec3
+    } | null {
+        if (this.physicsSystem === null) {
+            console.warn("Physics system doesn't exist");
+            return null;
+        }
+
+        /*
+            set a unit vector3 for the scale (we just need to pass this in some other functions, the actual scale 
+            is already baked into the shape geometry itself)
+        */
+        const scale: JOLT.Vec3 = new Jolt.Vec3(1, 1, 1);
+
+        // get the world transform of the shape
+        const transform: JOLT.RMat44 = Jolt.RMat44.prototype.sRotationTranslation(
+            rotation,
+            position
+        );
+
+        // multiply velocity by the frame duration to get the distance and direction to cast
+        // NOTE: Mul() changes the vector itself, so copy it to keep currentVelocity intact
+        const velocityPerFrame: JOLT.Vec3 = (copy(currentVelocity) as JOLT.Vec3).Mul(this.timeDelta.current);
+
+        // create a shape cast
+        const shapeCast: JOLT.RShapeCast = new Jolt.RShapeCast(
+            shape, 
+            scale, 
+            transform,
+            velocityPerFrame
+        );
+        // create shape settings
+        const shapeCastSettings: JOLT.ShapeCastSettings = new Jolt.ShapeCastSettings();
+        // if the shape starts inside another body, calculate the deepest overlap to get a useful penetration axis
+        shapeCastSettings.mReturnDeepestPoint = true;
+        // cast using the inner shape plus its rounded edge radius
+        // this fixed the sideways floor normals we got when the cylinder was barely touching the floor
+        shapeCastSettings.mUseShrunkenShapeAndConvexRadius = true;
+        // collect all hits so we can skip a floor we're sliding along and still find a wall ahead
+        const collector: JOLT.CastShapeAllHitCollisionCollector = new Jolt.CastShapeAllHitCollisionCollector();
+
+        // only check bodies in our non-moving broadphase layer
+        const staticLayer: JOLT.BroadPhaseLayer = new Jolt.BroadPhaseLayer(LAYER.NON_MOVING);
+        const bpLayerFilter: JOLT.SpecifiedBroadPhaseLayerFilter = new Jolt.SpecifiedBroadPhaseLayerFilter(staticLayer);
+        // don't apply any additional filtering by object layer
+        const objectLayerFilter: JOLT.ObjectLayerFilter = new Jolt.ObjectLayerFilter(); 
+        /*
+            this body filter ignores the given body; in our case, it prevents our shape casting (see below) from
+            detecting this given body as a possible collision check
+        */
+        const bodyFilter: JOLT.IgnoreSingleBodyFilter = new Jolt.IgnoreSingleBodyFilter(ID); 
+        // allow all subshapes through this filter
+        const shapeFilter: JOLT.ShapeFilter = new Jolt.ShapeFilter(); 
+
+        // use a zero offset so the returned contact points are in world coordinates
+        const baseOffset: JOLT.RVec3 = new Jolt.RVec3(0, 0, 0);
+
+        // checks exact collision data; broad phase queries only check bounding box (called aabox) collisions
+        const narrowPhaseQuery: JOLT.NarrowPhaseQuery = this.physicsSystem.GetNarrowPhaseQuery();
+        // this is what actually does the shape cast to do collision checks
+        narrowPhaseQuery.CastShape(
+            shapeCast, 
+            shapeCastSettings, 
+            baseOffset,
+            collector,
+            bpLayerFilter,
+            objectLayerFilter,
+            bodyFilter,
+            shapeFilter
+        );
+
+        // create a var to hold the final velocities
+        let finalVelocities: {truncatedVelocity: JOLT.Vec3, slidingVelocity: JOLT.Vec3} | null = null;
+
+        // get all the hits so we can find the closest one we're actually moving into
+        const hits: JOLT.ArrayShapeCastResult = collector.get_mHits();
+        // these will hold the selected hit and its normalized penetration axis
+        let blockingHit: JOLT.ShapeCastResult | null = null;
+        const blockingNormal: JOLT.Vec3 = new Jolt.Vec3(0, 0, 0);
+        const speed: number = currentVelocity.Length();
+
+        // don't normalize an axis that's basically zero, since we'd be dividing by a nearly zero length
+        const minimumAxisLength: number = 1e-12;
+        // treat very small inward speeds as zero to avoid blocking movement due to rounding errors
+        // e.g. moving along the floor should have a dot product of 0, but we might get a tiny positive number
+        // use at least 0.00001 units/second, and increase the tolerance slightly for faster movement
+        const approachTolerance: number = Math.max(1e-5, speed * 1e-6);
+        // check each hit to see whether it actually blocks the current direction of movement
+        for (let i = 0; i < hits.size(); i++) {
+            const hit: JOLT.ShapeCastResult = hits.at(i);
+            // this vector belongs to the hit, so don't modify or garbage collect it ourselves
+            const axis: JOLT.Vec3 = hit.get_mPenetrationAxis();
+            const axisLength: number = axis.Length();
+            // check if the axis length is large enough to be checked
+            if (!Number.isFinite(axisLength) || axisLength < minimumAxisLength)
+                continue;
+
+            // normalize the axis so the dot product gives us speed along that direction
+            // NOTE: unlike Mul(), Normalized() creates a new vector that we need to garbage collect
+            const penetrationDirection: JOLT.Vec3 = axis.Normalized();
+            // the axis points in the direction to move the hit body out of the overlap
+            // positive dot = moving into it, negative dot = moving away, zero = moving along it
+            const approachSpeed: number = currentVelocity.Dot(penetrationDirection);
+            // only keep the hit if we're moving into it and it's closer than our previous blocking hit
+            if (approachSpeed > approachTolerance && (
+                blockingHit === null || hit.get_mFraction() < blockingHit.get_mFraction()
+            )) {
+                blockingHit = hit;
+                blockingNormal.Set(
+                    penetrationDirection.GetX(), penetrationDirection.GetY(), penetrationDirection.GetZ()
+                );
+            }
+            // we copied the selected direction into blockingNormal, so this temporary vector is no longer needed
+            this.cleanUp(penetrationDirection);
+        }
+
+        if (blockingHit !== null) {
+            const results: JOLT.ShapeCastResult = blockingHit;
+            // leave a small gap before the hit instead of moving exactly onto the contact point
+            // this is a distance along the cast direction, not a change to the body's size
+            const skinDistance: number = 0.001;
+            // get the total distance we wanted to move this frame
+            const travelDistance: number = speed * this.timeDelta.current;
+            // convert the gap into a fraction of that distance so we can subtract it from mFraction
+            const skinFraction: number = skinDistance / travelDistance;
+            // mFraction tells us how far along the cast the hit happened (e.g. 0.5 means halfway)
+            // stop slightly before that point; if we're already overlapping, don't move backward
+            const fractionOfVelocity: number = Math.max(
+                0, Math.min(1, results.get_mFraction()) - skinFraction
+            );
+
+            // multiply by the allowed fraction to get the portion of velocity that reaches just before the hit
+            const truncatedVelocity: JOLT.Vec3 = (copy(currentVelocity) as JOLT.Vec3).Mul(fractionOfVelocity);
+
+            // subtract the portion we already used to get the leftover movement after the hit
+            // keep this in velocity units; the outer loop multiplies by dt when updating its copied position
+            const remainingVelocity: JOLT.Vec3 = (copy(currentVelocity) as JOLT.Vec3).Sub(truncatedVelocity);
+
+            // get how much of the leftover velocity points into the surface
+            // clamp negative values to zero so we don't remove movement that's already going away from it
+            const normalSpeed: number = Math.max(0, remainingVelocity.Dot(blockingNormal));
+            // turn that speed back into a vector pointing into the surface
+            const inwardVelocity: JOLT.Vec3 = (copy(blockingNormal) as JOLT.Vec3).Mul(normalSpeed);
+            // remove the inward part, leaving only the movement along the surface (our slide)
+            // e.g. (3, 0, 4) moving into a wall with axis (1, 0, 0) loses (3, 0, 0), leaving (0, 0, 4)
+            const slidingVelocity: JOLT.Vec3 = (copy(remainingVelocity) as JOLT.Vec3).Sub(inwardVelocity);
+
+            // set this to our final velocities obj
+            finalVelocities = {truncatedVelocity: truncatedVelocity, slidingVelocity: slidingVelocity};
+
+            // clean up the temp objs
+            this.cleanUp(remainingVelocity, inwardVelocity);
+
+            // we will not destroy the current velocity vec3, that will be cleaned up in the parent scope
+        }
+
+        // clean up all the newly created vars
+        this.cleanUp(
+            blockingNormal,
+            scale,
+            transform,
+            shapeCast,
+            velocityPerFrame,
+            shapeCastSettings,
+            collector,
+            bpLayerFilter,
+            staticLayer,
+            objectLayerFilter,
+            bodyFilter,
+            shapeFilter,
+            baseOffset
+        );
+
+        return finalVelocities;
     }
 
     // create a physics cube shape
@@ -201,19 +594,25 @@ export class Physics {
         motionType: JOLT.EMotionType, 
         layer: number,
         mass: number, 
-        restitution: number
+        restitution: number,
+        degreesOfFreedom: JOLT.EAllowedDOFs
     ): JOLT.Body | null {
         if (this.bodyInterface === null) {
             console.warn("Body interface hasn't been initialized");
             return null;
         }
 
-        let shape = new Jolt.BoxShape(halfExtent, 0.05, undefined);
-        let creationSettings = new Jolt.BodyCreationSettings(shape, position, rotation, motionType, layer);
+        let shape: JOLT.BoxShape = new Jolt.BoxShape(halfExtent, 0.05, undefined);
+
+        let creationSettings: JOLT.BodyCreationSettings = new Jolt.BodyCreationSettings(
+            shape, position, rotation, motionType, layer
+        );
         creationSettings.mMassPropertiesOverride.mMass = mass;
         creationSettings.mRestitution = restitution;
-        let body = this.bodyInterface.CreateBody(creationSettings);
-        Jolt.destroy(creationSettings);
+        creationSettings.mAllowedDOFs = degreesOfFreedom;
+
+        let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
+        this.cleanUp(position, rotation, halfExtent, creationSettings);
 
         return body;
     }
@@ -223,7 +622,10 @@ export class Physics {
         position: JOLT.RVec3, 
         radius: number, 
         motionType: JOLT.EMotionType, 
-        layer: number
+        layer: number,
+        mass: number, 
+        restitution: number,
+        degreesOfFreedom: JOLT.EAllowedDOFs
     ): JOLT.Body | null {
         if (this.bodyInterface === null) {
             console.warn("Body interface hasn't been initialized");
@@ -231,11 +633,52 @@ export class Physics {
         }
 
         let shape: JOLT.SphereShape = new Jolt.SphereShape(radius, undefined);
+
         let creationSettings = new Jolt.BodyCreationSettings(
             shape, position, Jolt.Quat.prototype.sIdentity(), motionType, layer
         );
+        creationSettings.mMassPropertiesOverride.mMass = mass;
+        creationSettings.mRestitution = restitution;
+        creationSettings.mAllowedDOFs = degreesOfFreedom;
+
         let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
-        Jolt.destroy(creationSettings);
+        this.cleanUp(position, creationSettings);
+
+        return body;
+    }
+
+    // create a cylinder physics shape
+    public createCylinderPhysicsBody(
+        position: JOLT.RVec3, 
+        rotation: JOLT.Quat,
+        halfHeight: number,
+        radius: number,
+        convexRadius: number,
+        motionType: JOLT.EMotionType, 
+        layer: number,
+        mass: number, 
+        restitution: number,
+        degreesOfFreedom: JOLT.EAllowedDOFs
+    ): JOLT.Body | null {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface hasn't been initialized");
+            return null;
+        }
+
+        let shape: JOLT.CylinderShape = new Jolt.CylinderShape(
+            halfHeight, radius, convexRadius, undefined
+        );
+
+        let creationSettings = new Jolt.BodyCreationSettings(
+            shape, position, Jolt.Quat.prototype.sIdentity(), motionType, layer
+        );
+        creationSettings.mMassPropertiesOverride.mMass = mass;
+        creationSettings.mRestitution = restitution;
+        creationSettings.mRotation = rotation;
+        creationSettings.mAllowedDOFs = degreesOfFreedom;
+
+        let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
+        this.cleanUp(position, rotation, creationSettings);
 
         return body;
     }
@@ -252,7 +695,7 @@ export class Physics {
             scale
         );
         // remember garbage collection is not automatically done with jolt, you have to manually destroy reference types
-        Jolt.destroy(scale);
+        this.cleanUp(scale);
 
         // Get a view on the triangle data (does not make a copy)
         let vertices: Float32Array = new Float32Array(
@@ -263,7 +706,7 @@ export class Physics {
 
         // Now move the triangle data to a buffer and clone it so that we can free the memory from the C++ heap (which could be limited in size)
         let buffer: THREE.BufferAttribute = new THREE.BufferAttribute(vertices, 3).clone();
-        Jolt.destroy(triContext);
+        this.cleanUp(triContext);
 
         // Create a three mesh
         let geometry: THREE.BufferGeometry = new THREE.BufferGeometry();
@@ -271,5 +714,25 @@ export class Physics {
         geometry.computeVertexNormals();
 
         return geometry;
+    }
+
+    // sets up items for garbage collection
+    public cleanUp(...joltObjs: any[]): void {
+        joltObjs.forEach((joltObj: any) => {
+            // clean up for a jolt body is slightly different than a standard obj
+            if (joltObj instanceof(Jolt.Body)) {
+
+                if (this.bodyInterface === null)
+                    return;
+
+                // we have to use the body interface to remove and destroy the body
+                this.bodyInterface.RemoveBody(joltObj.GetID());
+                this.bodyInterface.DestroyBody(joltObj.GetID());
+            }
+            else {
+                // in the case of other objects, we can just call jolt.destroy() to remove them from the heap
+                Jolt.destroy(joltObj);
+            }
+        });
     }
 }

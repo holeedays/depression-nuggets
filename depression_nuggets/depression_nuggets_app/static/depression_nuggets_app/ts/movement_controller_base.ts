@@ -1,9 +1,11 @@
-import * as THREE from "three";
+import type { ThreeToJolt } from "./threeToJolt.ts";
+import type { MKDolly } from "./mk_controller.ts";
+import type { VRDolly } from "./vr_controller.ts";
 
 // functions as an interface class for any movement controllers
 export abstract class MovementControllerBase {
-    protected renderer: THREE.WebGLRenderer;
-    protected movementObject: THREE.Object3D;
+    protected movementObject: MKDolly | VRDolly;
+    protected threeToJolt: ThreeToJolt;
     protected timeDelta: {current: number};
 
     protected verticalSens: number;
@@ -12,8 +14,8 @@ export abstract class MovementControllerBase {
     protected sprintSpeed: number;
 
     constructor(
-        renderer: THREE.WebGLRenderer,
-        movementObject: THREE.Object3D,
+        movementObject: MKDolly | VRDolly,
+        threeToJolt: ThreeToJolt,
         timeDelta: {current: number},
 
         verticalSens: number,
@@ -22,8 +24,8 @@ export abstract class MovementControllerBase {
         sprintSpeed: number
     ) {
         // references
-        this.renderer = renderer;
         this.movementObject = movementObject;
+        this.threeToJolt = threeToJolt;
         this.timeDelta = timeDelta;
 
         // params
@@ -37,7 +39,7 @@ export abstract class MovementControllerBase {
     protected abstract initRotationControls(): void;
     protected abstract initMovementControls(...args: any[]): void;
 
-    public abstract update(): void;
+    public abstract update(...args: any[]): void;
     protected abstract updateRotation(...args: any[]): void;
     protected abstract updatePosition(...args: any[]): void;
 }

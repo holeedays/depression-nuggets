@@ -1,8 +1,12 @@
 import * as THREE from "three";
 import { MovementControllerBase } from "./movement_controller_base.ts";
 import { clamp } from "./utils.ts";
+import type { ThreeToJolt } from "./threeToJolt.ts";
+import type { MKDolly } from "./mk_controller.ts";
 
 export class MKMovementController extends MovementControllerBase {
+    private renderer: THREE.WebGLRenderer;
+
     private mouseDelta: THREE.Vector2 = new THREE.Vector2();
     private totalMouseDelta: THREE.Vector2 = new THREE.Vector2();
     private moveKeysPressed: Set<string> = new Set();
@@ -10,9 +14,10 @@ export class MKMovementController extends MovementControllerBase {
     private keysVectorMap: Record<string,THREE.Vector2> = {};
 
     constructor(
-        renderer: THREE.WebGLRenderer,
-        movementObject: THREE.Object3D,
+        movementObject: MKDolly,
+        threeToJolt: ThreeToJolt,
         timeDelta: {current: number},
+        renderer: THREE.WebGLRenderer,
                 
         verticalSens: number,
         horizontalSens: number,
@@ -20,7 +25,7 @@ export class MKMovementController extends MovementControllerBase {
         sprintSpeed: number
     ) {
         // init the base class/interface
-        super(renderer, movementObject, timeDelta, verticalSens, horizontalSens, moveSpeed, sprintSpeed);
+        super(movementObject, threeToJolt, timeDelta, verticalSens, horizontalSens, moveSpeed, sprintSpeed);
 
         // set the other references
         this.renderer = renderer;
@@ -132,6 +137,11 @@ export class MKMovementController extends MovementControllerBase {
 
     // updates the rotation/orientation 
     protected updateRotation(): void {
+        if (this.movementObject.body === null) {
+            console.warn("The movement object body hasn't been initialized");
+            return;
+        }
+
         // update the delta based on the mouse delta
         // make sure to clamp the value for the y delta (rotation around the x axis in euler coords) to prevent disorienting the user
         this.totalMouseDelta.y = clamp(
@@ -153,15 +163,19 @@ export class MKMovementController extends MovementControllerBase {
             0,
             0
         ); 
-        // convert them to individual quaternions (to avoid gimbal lock)
+        // convert them to individual quaternions
         const quatRotY: THREE.Quaternion = new THREE.Quaternion().setFromEuler(eulerRotY);
         const quatRotX: THREE.Quaternion = new THREE.Quaternion().setFromEuler(eulerRotX);
 
-        // set the rotation
-        this.movementObject.setRotationFromQuaternion(
-            // quaternion rotations do not normalize and almost all quaternion operations require normalized 
-            // values for three js, hence we do this
-            quatRotY.multiply(quatRotX).normalize()
+        // set the rotation 
+
+        // the movement object's cam will handle the rotation along the x axis
+        this.movementObject.cam.setRotationFromQuaternion(quatRotX);
+        // the movement object's body will handle the rotation along the y axis
+        this.threeToJolt.updateThreeToJoltBody(
+            this.movementObject.body, 
+            {position: null, rotation: quatRotY},
+            null
         );
 
         // reset mouseDelta's position back to (0,0) 
@@ -171,6 +185,11 @@ export class MKMovementController extends MovementControllerBase {
 
     // updates the movement object's position
     protected updatePosition(): void {
+        if (this.movementObject.body === null) {
+            console.warn("The movement object body hasn't been initialized");
+            return;
+        }
+
         // create a boolean that flags whether a sprint key is pressed or not
         let sprintKeyPressed: boolean = false;
         // create a vector that holds the sum of all the vectors pressed
@@ -195,16 +214,31 @@ export class MKMovementController extends MovementControllerBase {
 
         // get the target move speed based on whether the sprint key was pressed or not
         const targetMoveSpeed: number = sprintKeyPressed ? this.sprintSpeed : this.moveSpeed;
-        // convert the net movement vector into a vector 3 so we can apply rotations and use it to update
+        // convert the net movement vector into a vector3 so we can apply rotations and use it to update
         // the object's position
         const netMovementVector3: THREE.Vector3 = new THREE.Vector3(
             netMovementVector.x * targetMoveSpeed * this.timeDelta.current, 
             0, 
             netMovementVector.y * targetMoveSpeed * this.timeDelta.current
         )
-        // apply the object's rotation to the movement vector
-        netMovementVector3.applyQuaternion(this.movementObject.quaternion.clone());
-        // move the object with this new movement vector
-        this.movementObject.position.add(netMovementVector3);
+        // extract the rotation from the body
+        const bodyRot: THREE.Quaternion = new THREE.Quaternion();
+        this.movementObject.body.getWorldQuaternion(bodyRot);
+
+        // apply the net rot to the net movement vector
+        netMovementVector3.applyQuaternion(bodyRot);
+        /*
+            calculate the velocity the object needs to arrive at the new position (which is
+            equivalent to its current pos + net movement vector) in the next frame
+        */
+        const velocity: THREE.Vector3 = (
+            netMovementVector3.multiplyScalar(1/this.timeDelta.current)
+        )
+        // move the object with this velocity
+        this.threeToJolt.updateThreeToJoltBody(
+            this.movementObject.body,
+            null,
+            {velocity: velocity, force: null, angularVelocity: null, preserveGravity: true}
+        );
     }
 }

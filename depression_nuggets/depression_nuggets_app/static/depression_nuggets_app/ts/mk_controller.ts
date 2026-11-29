@@ -1,17 +1,26 @@
 import * as THREE from "three";
+
 import { MKMovementController } from "./mk_movement_controller.ts";
 import { MKInteractionController } from "./mk_interaction_controller.ts";
 import { ThreeToJolt } from "./threeToJolt.ts";
+import { Jolt, LAYER } from "./physics.ts";
 
 import { type CameraType, createCamera } from "./camera.ts";
 
+export interface MKDolly {
+    cam: THREE.PerspectiveCamera | THREE.OrthographicCamera
+    body: THREE.Object3D | null,
+}
+
 export class MKController {
-    private cam: THREE.OrthographicCamera | THREE.PerspectiveCamera;
+    private dolly: MKDolly;
+    private threeToJolt: ThreeToJolt;
+
     private movementController: MKMovementController;
     private interactionController: MKInteractionController;
 
-    get Cam(): THREE.OrthographicCamera | THREE.PerspectiveCamera {
-        return this.cam;
+    get Dolly(): MKDolly{
+        return this.dolly;
     }
 
     get MovementController(): MKMovementController {
@@ -69,14 +78,21 @@ export class MKController {
         const {verticalSens, horizontalSens, moveSpeed, sprintSpeed} = movementSettings;
         const {raycastNear, raycastFar, crosshairSize, crosshairDist} = interactionSettings;
 
-        // create a new camera
-        this.cam = createCamera(camType, fov, aspectRatio, nearClip, farClip);
+        // create a new dolly
+        this.dolly = {
+            // the body will be initialized later (after the jolt physics system has been initialized)
+            body: null,
+            cam: createCamera(camType, fov, aspectRatio, nearClip, farClip)
+        };
+        // assign the three to jolt reference
+        this.threeToJolt = threeToJolt;
 
         // set up the movement controller; this sets up the basic movement of the camera including position updating and rotations
         this.movementController = new MKMovementController(
-            renderer, 
-            this.cam, 
+            this.dolly,  
+            threeToJolt,
             timeDelta,
+            renderer,
             verticalSens,
             horizontalSens,
             moveSpeed,
@@ -85,9 +101,10 @@ export class MKController {
 
         // set up the interaction controller; this sets up basic pick up interactions
         this.interactionController = new MKInteractionController(
-            this.cam,
+            this.dolly,
             threeToJolt,
             interactableObjs,
+            timeDelta,
             raycastNear,
             raycastFar,
             crosshairSize,
@@ -97,10 +114,40 @@ export class MKController {
 
     // inits the camera controller
     public init(): void {
+        // init the dolly (the player object that contains the camera and anything else pertaining to a person)
+        this.initDolly();
         // init the movement controller
         this.movementController.init();
         // init the interaction controller
         this.interactionController.init();
+    }
+
+    // init the dolly
+    private initDolly(): void {
+        // create a body for the dolly
+        this.dolly.body = this.threeToJolt.createCylinder(
+            {halfHeight: 1, radius: 1},
+            {color: 0x000000, transparent: true, opacity: 0},
+            {position: new THREE.Vector3(), rotation: new THREE.Quaternion()},
+            {   
+                motionType: Jolt.EMotionType_Dynamic, 
+                layer: LAYER.MOVING, 
+                mass: 10, 
+                restitution: 0,
+                convexRadius: 0.05, 
+                degreesOfFreedom: (
+                    Jolt.EAllowedDOFs_RotationY | 
+                    Jolt.EAllowedDOFs_TranslationX |
+                    Jolt.EAllowedDOFs_TranslationY |
+                    Jolt.EAllowedDOFs_TranslationZ
+                )
+            }
+        );
+
+        // child the cam to the dolly body
+        this.dolly.body.add(
+            this.dolly.cam
+        );
     }
 
     // run this in the render loop

@@ -1,7 +1,9 @@
 import * as THREE from "three";
+
 import { VRInteractionController } from "./vr_interaction_controller.ts";
 import { VRMovementController } from "./vr_movement_controller.ts";
 import { ThreeToJolt } from "./threeToJolt.ts";
+import { LAYER, Jolt } from "./physics.ts";
 
 import { 
     VRButton, 
@@ -12,25 +14,49 @@ import {
 
 import { type CameraType, createCamera } from "./camera.ts";
 
-export class VRController {
-    private renderer: THREE.WebGLRenderer;
 
-    private interactionController: VRInteractionController;
-    private movementController: VRMovementController;
-    private controllers: { 
+export interface VRDolly {
+    cam: THREE.PerspectiveCamera | THREE.OrthographicCamera
+    body: THREE.Object3D | null,
+    controllers: {
         left: THREE.XRTargetRaySpace, 
         right: THREE.XRTargetRaySpace,
         leftGrip: THREE.XRGripSpace,
         rightGrip: THREE.XRGripSpace
-    } | null = null;
-    private cam: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-    private dolly: THREE.Group;
+    } | null
+}
 
-    get Cam(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
-        return this.cam;
-    }
+// this interface will be used in the interaction and movement controllers
+export interface XRInputData {
+    handedness: XRHandedness,
+    /*
+        buttons has 4+ indices:
 
-    get Dolly(): THREE.Group {
+        - buttons[0]: primary trigger
+        - buttons[1]: primary squeeze (grip)
+        - buttons[2]: primary touchpad
+        - buttons[3]: primary thumbstick <-- what we want
+        - buttons[4]+: additional face or secondary buttons (if present)
+    */
+    buttons: Readonly<GamepadButton[]>,
+    /*
+        axes has 4 indices:
+
+        - axes[0], axes[1]: primary X, Y touchpad
+        - axes[2], axes[3]: primary X (left, right), Y (up, down) thumbstick <-- what we want
+    */
+    axes: Readonly<number[]>
+}
+
+export class VRController {
+    private renderer: THREE.WebGLRenderer;
+    private threeToJolt: ThreeToJolt;
+
+    private dolly: VRDolly;
+    private interactionController: VRInteractionController;
+    private movementController: VRMovementController;
+
+    get Dolly(): VRDolly {
         return this.dolly;
     }
     
@@ -67,19 +93,29 @@ export class VRController {
         } = {
             verticalSens: 30,
             horizontalSens: 40,
-            maxHorizontalSens: 100,
+            maxHorizontalSens: 70,
             horizontalSensAccelerationRate: 1.01,
             horizontalSensAccelerationThreshold: 0.8,
 
-            moveSpeed: 15,
-            maxMoveSpeed: 20,
-            moveSpeedAccelerationRate: 1.001,
+            moveSpeed: 4,
+            maxMoveSpeed: 8,
+            moveSpeedAccelerationRate: 1.01,
             moveSpeedAccelerationThreshold: 0.8,
-            sprintSpeed: 50
+            sprintSpeed: 20
+        },
+        interactionSettings: {
+            minHoldDist: number,
+            maxHoldDist: number,
+            holdIncrementRate: number
+        } = {
+            minHoldDist: 0.5,
+            maxHoldDist: 7,
+            holdIncrementRate: 4
         }
     ) {
         // init the references
         this.renderer = renderer;
+        this.threeToJolt = threeToJolt;
 
         // destructure the settings objs
         const {camType, fov, aspectRatio, nearClip, farClip} = cameraSettings;
@@ -95,23 +131,33 @@ export class VRController {
             moveSpeedAccelerationThreshold,
             sprintSpeed
         } = movementSettings;
-
-        // create the camera
-        this.cam = createCamera(camType, fov, aspectRatio, nearClip, farClip);
+        const {minHoldDist, maxHoldDist, holdIncrementRate} = interactionSettings;
 
         // create the dolly
-        this.dolly = new THREE.Group();
+        this.dolly = {
+            cam: createCamera(camType, fov, aspectRatio, nearClip, farClip),
+            body: null,
+            controllers: null
+        };
 
         // init the VR interaction controller
         this.interactionController = new VRInteractionController(
+            this.dolly,
             threeToJolt,
-            interactableObjs
+            interactableObjs,
+            timeDelta,
+            0,
+            Number.POSITIVE_INFINITY,
+            minHoldDist,
+            maxHoldDist,
+            holdIncrementRate
         );
         // init the movement controller
         this.movementController = new VRMovementController(
-            renderer,
             this.dolly, 
+            threeToJolt,
             timeDelta,
+            this.interactionController.ActiveInteractions,
 
             verticalSens,
             horizontalSens,
@@ -183,42 +229,67 @@ export class VRController {
             controllerModelFactory.createControllerModel(rightControllerGrip)
         );
 
-        // set references to these controllers + grips in our global controllers field
-        this.controllers = {
+        // set references to these controllers + grips in our dolly obj field
+        this.dolly.controllers = {
             left: leftController, 
             right: rightController, 
             leftGrip: leftControllerGrip, 
             rightGrip: rightControllerGrip
         };
-        // pass the controllers reference to the interaction controller
-        this.interactionController.Controllers = this.controllers;
     }
 
     // inits the base transforms for the dolly
     private initDolly(): void {
-        if (this.controllers === null) {
+        if (this.dolly.controllers === null) {
             console.warn("VR controllers haven't been initialized");
             return;
         }
 
-        // set the position and other misc features for the dolly
-        this.dolly.name = "dolly";
-        this.dolly.add(this.cam);
+        // create a body for the dolly
+        this.dolly.body = this.threeToJolt.createCylinder(
+            {halfHeight: 1, radius: 1},
+            {color: 0x000000, transparent: true, opacity: 0},
+            {position: new THREE.Vector3(), rotation: new THREE.Quaternion()},
+            {   
+                motionType: Jolt.EMotionType_Dynamic, 
+                layer: LAYER.MOVING, 
+                mass: 10, 
+                restitution: 0,
+                convexRadius: 0.05, 
+                degreesOfFreedom: (
+                    Jolt.EAllowedDOFs_RotationY | 
+                    Jolt.EAllowedDOFs_TranslationX |
+                    Jolt.EAllowedDOFs_TranslationY |
+                    Jolt.EAllowedDOFs_TranslationZ
+                )
+            }
+        );
 
-        // child the controllers to the dolly
-        this.dolly.add(
-            this.controllers.left,
-            this.controllers.right,
-            this.controllers.leftGrip,
-            this.controllers.rightGrip
+        // destructure the properties from dolly for legibility purposes
+        const {body, cam, controllers} = this.dolly;
+
+        // set the position and other misc features for the dolly
+        body.name = "dolly";
+        body.add(
+            cam,
+            controllers.left,
+            controllers.right,
+            controllers.leftGrip,
+            controllers.rightGrip
         );
     }
 
     // pass this into the render update loop
     public update(): void {
+        const XRSession: XRSession | null = this.renderer.xr.getSession();
+        if (XRSession === null) {
+            console.warn("XR session doesn't exist");
+            return;
+        }
+
         // update the interaction controller
-        this.interactionController.update();
+        this.interactionController.update(XRSession);
         // update the movement controller
-        this.movementController.update();
+        this.movementController.update(XRSession);
     }
 }

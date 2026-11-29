@@ -7,7 +7,7 @@ import { Physics, Jolt, getJoltVec3, getJoltRVec3, getJoltQuat, getThreeVec3, ge
 export class ThreeToJolt {
     private physics: Physics;
 
-    public threeToJoltBodyHashMap: Map<THREE.Object3D,{body: JOLT.Body, isPaused: boolean}> = new Map();
+    public threeToJoltBodyHashMap: Map<THREE.Object3D,JOLT.Body> = new Map();
 
     constructor(timeDelta: {current: number}) {
         this.physics = new Physics(timeDelta);
@@ -27,25 +27,30 @@ export class ThreeToJolt {
             depth: number, 
         } = {width: 1, height: 1, depth: 1},
         materialSpecs: {
-            color: string | number 
-        } = {color: 0xff00ff},
+            color: string | number,
+            transparent: boolean,
+            opacity: number 
+        } = {color: 0xff00ff, transparent: false, opacity: 1},
         transform: {
             position: THREE.Vector3,
             rotation: THREE.Quaternion 
         } = {position: new THREE.Vector3(), rotation: new THREE.Quaternion()},
         physics: {
-            motionType: number, layer: number, mass: number, restitution: number 
+            motionType: number, 
+            layer: number, 
+            mass: number, 
+            restitution: number, 
+            degreesOfFreedom: JOLT.EAllowedDOFs 
         } | null = null
     ): THREE.Mesh {
         // destructure the properties from the objects
         const {width, height, depth} = dimensions;
-        const {color} = materialSpecs;
         const {position, rotation} = transform;
 
         // set the geometry of the primitive
         const boxGeometry: THREE.BoxGeometry = new THREE.BoxGeometry(width, height, depth);
         // set the color
-        const material: THREE.Material = new THREE.MeshBasicMaterial({color: color});
+        const material: THREE.Material = new THREE.MeshBasicMaterial(materialSpecs);
         // create the mesh 
         const cube: THREE.Mesh = new THREE.Mesh(boxGeometry, material);
         // set the position
@@ -56,7 +61,7 @@ export class ThreeToJolt {
         // if physics are enabled, set the settings for it
         if (physics !== null) {
             // destructure the needed properties from the physics obj
-            const {motionType, layer, mass, restitution} = physics;
+            const {motionType, layer, mass, restitution, degreesOfFreedom} = physics;
 
             // creates the cube physics body
             const cubePhysicsBody: JOLT.Body | null = this.physics.createCubePhysicsBody(
@@ -68,18 +73,88 @@ export class ThreeToJolt {
                 motionType,
                 layer,
                 mass,
-                restitution
+                restitution,
+                degreesOfFreedom
             ); 
 
             if (cubePhysicsBody !== null) {
                 // add the physics body to the simulation
                 this.physics.addPhysicsBody(cubePhysicsBody);
                 // and set the hash map
-                this.threeToJoltBodyHashMap.set(cube, {body: cubePhysicsBody, isPaused: false});
+                this.threeToJoltBodyHashMap.set(cube, cubePhysicsBody);
             }   
         }
 
         return cube;
+    }
+
+    public createCylinder(
+        dimensions: {
+            halfHeight: number,
+            radius: number,
+        } = {halfHeight: 1, radius: 1},
+        materialSpecs: {
+            color: string | number,
+            transparent: boolean,
+            opacity: number 
+        } = {color: 0xff00ff, transparent: false, opacity: 1},
+        transform: {
+            position: THREE.Vector3,
+            rotation: THREE.Quaternion
+        } = {position: new THREE.Vector3(), rotation: new THREE.Quaternion()},
+        physics: {
+            motionType: number, 
+            layer: number, 
+            mass: number, 
+            restitution: number, 
+            convexRadius: number,
+            degreesOfFreedom: JOLT.EAllowedDOFs 
+        } | null = null
+    ): THREE.Mesh {
+        // destructure the properties from the objects
+        const {halfHeight, radius} = dimensions;
+        const {position, rotation} = transform;
+
+        // set the geometry of the primitive
+        const cylinderGeomtry: THREE.CylinderGeometry = new THREE.CylinderGeometry(
+            radius, radius, halfHeight*2, 32, 1, false, 0, Math.PI * 2
+        );
+        // set the color
+        const material: THREE.Material = new THREE.MeshBasicMaterial(materialSpecs);
+        // create the mesh 
+        const cylinder: THREE.Mesh = new THREE.Mesh(cylinderGeomtry, material);
+        // set the position
+        cylinder.position.set(position.x, position.y, position.z);
+        // set the rotation
+        cylinder.setRotationFromQuaternion(rotation);
+
+        if (physics !== null) {
+            // destructure the needed properties from the physics obj
+            const {motionType, layer, mass, restitution, convexRadius, degreesOfFreedom} = physics;
+
+            // creates the cylinder physics body
+            const cylinderPhysicsBody: JOLT.Body | null = this.physics.createCylinderPhysicsBody(
+                getJoltRVec3(position),
+                getJoltQuat(rotation),
+                halfHeight,
+                radius,
+                convexRadius,
+                motionType,
+                layer,
+                mass,
+                restitution,
+                degreesOfFreedom
+            ); 
+
+            if (cylinderPhysicsBody !== null) {
+                // add the physics body to the simulation
+                this.physics.addPhysicsBody(cylinderPhysicsBody);
+                // add the cylinder to the hash map
+                this.threeToJoltBodyHashMap.set(cylinder, cylinderPhysicsBody);
+            }
+        }
+
+        return cylinder;
     }
 
     // updates three objs and their corresponding physics objs
@@ -89,78 +164,142 @@ export class ThreeToJolt {
         // we have to set the value as an arrow function because it's lexically scoped compared to standard functions...
         // essentially we lose reference to the 'this' keyword if we pass this function into a callback
         this.physics.update(() => {
-            this.threeToJoltBodyHashMap.forEach((joltBody: {body: JOLT.Body, isPaused: boolean}, threeObj: THREE.Object3D) => {
-                const {body, isPaused} = joltBody;
+            this.threeToJoltBodyHashMap.forEach((joltBody: JOLT.Body, threeObj: THREE.Object3D) => {
+                /*
+                    get the position and rot of the jolt body
 
-                // only update bodies that aren't paused
-                if (isPaused)
-                    return;
+                    NOTE: do not garbage collect these values, they are a singular instance and will
+                    probably cause weird bugs if you mutate or destroy the position/rotation
+                */
+                const bodyPosJolt: JOLT.RVec3 = joltBody.GetPosition();
+                const bodyRotJolt: JOLT.Quat = joltBody.GetRotation();
 
-                const bodyPos: THREE.Vector3 = getThreeVec3(
-                    body.GetPosition()
-                );
-                const bodyRot: THREE.Quaternion = getThreeQuat(
-                    body.GetRotation()
-                );
+                // convert them into THREE position and rot classes
+                const bodyPosThree: THREE.Vector3 = getThreeVec3(bodyPosJolt);
+                const bodyRotThree: THREE.Quaternion = getThreeQuat(bodyRotJolt);
 
-                threeObj.position.copy(bodyPos);
-                threeObj.quaternion.copy(bodyRot);
+                // set the position and rotation of the three obj
+                threeObj.position.copy(bodyPosThree);
+                threeObj.quaternion.copy(bodyRotThree);
             });
         });
     }
 
-    // manually updates a given three js obj and its associated jolt body by the given pos and rot 
-    // there's also an option to deactivate or activate the physics after the manual update
+    /* 
+        manually updates the jolt body connected to the given three body either through non physics means (e.g. changing pos 
+        and rot directly) or by physics means (e.g. changing its velocity/angular velocity/force)
+
+        we don't have to worry about the object rendering on the three js end as the threeToJolt update loop handles that
+    */
     public updateThreeToJoltBody(
         obj: THREE.Object3D, 
-        position: THREE.Vector3, 
-        rotation: THREE.Quaternion, 
-        activatePhysics: boolean
+        nonPhysics: {
+            position: THREE.Vector3 | null, 
+            rotation: THREE.Quaternion | null
+        } | null,
+        physics: {
+            velocity: THREE.Vector3 | null,
+            angularVelocity: THREE.Vector3 | null,
+            force: THREE.Vector3 | null,
+            preserveGravity: boolean
+        } | null
     ): void {
-        const joltBody: {body: JOLT.Body, isPaused: boolean} | undefined = this.threeToJoltBodyHashMap.get(obj);
+        // get the jolt body from the hash map 
+        const joltBody: JOLT.Body | undefined = this.threeToJoltBodyHashMap.get(obj);
         if (joltBody === undefined) {
             console.warn("Physics body for the given three obj doesn't exist currently");
             return;
         }
 
-        // update the physics body
-        this.physics.overridePhysicsBody(
-            joltBody.body, 
-            getJoltRVec3(position), 
-            getJoltQuat(rotation),
-            activatePhysics 
-        );
+        // update the physics body 
 
-        // update the three js obj
-        obj.position.copy(position);
-        obj.quaternion.copy(rotation);
+        // deal with non physics updates of the body here
+        if (nonPhysics !== null) {
+            // destructure the props from the non physics obj
+            const {position, rotation} = nonPhysics;
+
+            // get the position and rotation in jolt data types
+            const posJolt: JOLT.RVec3 | null = (
+                position === null ? 
+                null :
+                getJoltRVec3(position)
+            );
+            const rotJolt: JOLT.Quat | null = (
+                rotation === null ? 
+                null :
+                getJoltQuat(rotation)
+            );
+
+            // update the physics body
+            this.physics.overridePhysicsBodyNonPhysics(
+                joltBody, 
+                posJolt, 
+                rotJolt,
+            );
+        }
+        // deal with the physics update of the body here
+        else if (physics !== null) {
+            // destructure the properties from the physics obj
+            const {velocity, angularVelocity, force, preserveGravity} = physics;
+
+            // get the velocity, angular velocity, and force represented as vec3's if they are not null
+            const velocityJolt: JOLT.Vec3 | null = velocity === null ? null : getJoltVec3(velocity);
+            const angularVelocityJolt: JOLT.Vec3 | null = angularVelocity === null ? null : getJoltVec3(angularVelocity);
+            const forceJolt: JOLT.Vec3 | null = force === null ? null : getJoltVec3(force);
+
+            // update the physics body
+            this.physics.overridePhysicsBody(
+                joltBody, 
+                velocityJolt, 
+                angularVelocityJolt,
+                forceJolt,
+                preserveGravity
+            );
+        }
     }
 
-     // pause physics for the given three obj (if it has a physics body)
-    public pausePhysicsForThreeObj(obj: THREE.Object3D): void {
-        const joltBody: {body: JOLT.Body, isPaused: boolean} | undefined = this.threeToJoltBodyHashMap.get(obj);
+    // pause physics for the given three obj (if it has a physics body)
+    public pausePhysicsForThreeObj(threeObj: THREE.Object3D, partial: boolean): void {
+        // get the jolt body from the hashmap
+        const joltBody: JOLT.Body | undefined = this.threeToJoltBodyHashMap.get(threeObj);
         if (joltBody === undefined) {
             console.warn("Physics body for the given three obj doesn't exist currently");
             return;
         }
 
-        // pause the physics body
-        this.physics.pausePhysicsBody(joltBody.body);
-        // set the isPaused boolean to true
-        joltBody.isPaused = true;
+        // pause the physics body; choose whether to make it partial or not
+        if (partial)
+            // a partial pause means the body is kinematic - it still can have physics - applied to it
+            this.physics.pausePhysicsBodyPartial(joltBody);
+        else
+            this.physics.pausePhysicsBody(joltBody);
     }
 
     // resume physics for the given three obj (if it has a physics body)
-    public resumePhysicsForThreeObj(obj: THREE.Object3D): void {
-        const joltBody: {body: JOLT.Body, isPaused: boolean} | undefined = this.threeToJoltBodyHashMap.get(obj);
+    public resumePhysicsForThreeObj(threeObj: THREE.Object3D): void {
+        // get the jolt body from the hashmap
+        const joltBody: JOLT.Body | undefined = this.threeToJoltBodyHashMap.get(threeObj);
         if (joltBody === undefined) {
             console.warn("Physics body for the given three obj doesn't exist currently");
             return;
         }
 
         // resume the physics body
-        this.physics.resumePhysicsBody(joltBody.body);
-        // set the isPaused boolean to false
-        joltBody.isPaused = false;
+        this.physics.resumePhysicsBody(joltBody);
+    }
+
+    // removes/adds the physics body associated with the three obj based on the passed boolean flag
+    public togglePhysicsForThreeObj(threeObj: THREE.Object3D, remove: boolean): void {
+        // get the jolt body from the hashmap
+        const joltBody: JOLT.Body | undefined = this.threeToJoltBodyHashMap.get(threeObj);
+        if (joltBody === undefined) {
+            console.warn("Physics body for the given three obj doesn't exist currently");
+            return;
+        }
+
+        if (remove)
+            this.physics.removePhysicsBody(joltBody);
+        else
+            this.physics.addPhysicsBody(joltBody);
     }
 }

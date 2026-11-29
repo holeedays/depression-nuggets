@@ -69,8 +69,8 @@ export class ThreeCanvas {
             // render the updated scene
             this.targetCam = (
                 this.VRIsEnabled ?
-                this.VR.Cam :
-                this.MK.Cam
+                this.VR.Dolly.cam :
+                this.MK.Dolly.cam
             );
             // render the scene and the camera
             this.renderer.render(this.scene, this.targetCam);
@@ -97,46 +97,100 @@ export class ThreeCanvas {
 
             // toggle the VR is enabled boolean
             this.VRIsEnabled = true;
-            // remove the MK camera
-            this.scene.remove(this.MK.Cam);
+
+            // remove the MK dolly
+            if (this.MK.Dolly.body !== null) {
+                // remove it from the scene
+                this.scene.remove(this.MK.Dolly.body);
+                // remove it from the physics scene
+                this.threeToJolt.togglePhysicsForThreeObj(this.MK.Dolly.body, true);
+            }
+            /*
+                also remove the crosshair from the MK interaction controller 
+                (which is not attached to the dolly)
+            */
+            if (this.MK.InteractionController.crosshair !== null)
+                 this.scene.remove(this.MK.InteractionController.crosshair);
+
             // add the VR dolly 
-            this.scene.add(this.VR.Dolly);
-            // and set its position
-            this.VR.Dolly.position.z = 5;
+            if (this.VR.Dolly.body !== null) {
+                // add it to the scene
+                this.scene.add(this.VR.Dolly.body);
+                // add the VR dolly back to the physics scene
+                this.threeToJolt.togglePhysicsForThreeObj(this.VR.Dolly.body, false);
+
+                // and set its position
+                const newPos: THREE.Vector3 = new THREE.Vector3(0, -2, 5);
+                this.threeToJolt.updateThreeToJoltBody(
+                    this.VR.Dolly.body,
+                    {position: newPos, rotation: null},
+                    null
+                );
+            }
         });
+
+        // disable the VR dolly body from the physics sim
+        if (this.VR.Dolly.body !== null) {
+            this.threeToJolt.togglePhysicsForThreeObj(this.VR.Dolly.body, true);
+        }
 
         // create some cubes
         const cubeOne: THREE.Mesh = this.threeToJolt.createCube(
             {width: 0.5, height: 0.5, depth: 0.5}, 
-            {color: 0xff00ff},
+            {color: 0xff00ff, transparent: false, opacity: 1},
             {position: new THREE.Vector3(3, 0, 0), rotation: new THREE.Quaternion()},
-            {motionType: Jolt.EMotionType_Dynamic, layer: LAYER.MOVING, mass: 1, restitution: 0}
+            {
+                motionType: Jolt.EMotionType_Dynamic, 
+                layer: LAYER.MOVING, 
+                mass: 1, 
+                restitution: 0,
+                degreesOfFreedom: Jolt.EAllowedDOFs_All
+            }
         );
         const cubeTwo: THREE.Mesh = this.threeToJolt.createCube(
             {width: 1, height: 1, depth: 1}, 
-            {color: 0xff0000},
+            {color: 0xff0000, transparent: false, opacity: 1},
             {position: new THREE.Vector3(-3, 0, 0), rotation: new THREE.Quaternion()},
-            {motionType: Jolt.EMotionType_Dynamic, layer: LAYER.MOVING, mass: 2, restitution: 0}
+            {
+                motionType: Jolt.EMotionType_Dynamic, 
+                layer: LAYER.MOVING, 
+                mass: 2, 
+                restitution: 0,
+                degreesOfFreedom: Jolt.EAllowedDOFs_All
+            }
         );
         // create a floor
         const floor: THREE.Mesh = this.threeToJolt.createCube(
-            {width: 10, height: 1, depth: 10}, 
-            {color: 0x00ff00},
+            {width: 15, height: 1, depth: 15}, 
+            {color: 0x00ff00, transparent: false, opacity: 1},
             {position: new THREE.Vector3(0, -5, 0), rotation: new THREE.Quaternion()},
-            {motionType: Jolt.EMotionType_Kinematic, layer: LAYER.NON_MOVING, mass: 100, restitution: 0}
+            {
+                motionType: Jolt.EMotionType_Static, 
+                layer: LAYER.NON_MOVING, 
+                mass: 100, 
+                restitution: 0, 
+                degreesOfFreedom: Jolt.EAllowedDOFs_All
+            }
         );
 
-        // add the objs — along with our cam and some other objs — to our scene
-        const {Cam, InteractionController} = this.MK;
-        this.scene.add(Cam, cubeOne, cubeTwo, floor);
-        if (InteractionController.crosshair !== null) 
-            this.scene.add(InteractionController.crosshair);
-
+        // add the created objs to our scene
+        this.scene.add(cubeOne, cubeTwo, floor);
         // add the cubes we want to interact with to our array of interactable objs
         this.interactableObjs.push(cubeOne, cubeTwo);
 
-        // set the camera position back slightly
-        this.MK.Cam.position.z = 5;
+        // handle the MK controller's dolly and interaction controller here
+        const {Dolly, InteractionController} = this.MK;
+        if (Dolly.body !== null && InteractionController.crosshair !== null) {
+            const dollyPos: THREE.Vector3 = new THREE.Vector3(0, 0, 5);
+
+            this.threeToJolt.updateThreeToJoltBody(
+                Dolly.body, 
+                {position: dollyPos, rotation: null},
+                null
+            );
+
+            this.scene.add(Dolly.body, InteractionController.crosshair);
+        }
     }
 
     // init any miscellaneous features/fns here

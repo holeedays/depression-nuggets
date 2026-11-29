@@ -1,29 +1,17 @@
 import * as THREE from "three";
+
 import { clamp } from "./utils.ts";
 import { MovementControllerBase } from "./movement_controller_base.ts";
-
-export interface XRInputData {
-    handedness: XRHandedness,
-    /*
-        buttons has 4+ indices:
-
-        - buttons[0]: primary trigger
-        - buttons[1]: primary squeeze (grip)
-        - buttons[2]: primary touchpad
-        - buttons[3]: primary thumbstick <-- what we want
-        - buttons[4]+: additional face or secondary buttons (if present)
-    */
-    buttons: Readonly<GamepadButton[]>,
-    /*
-        axes has 4 indices:
-
-        - axes[0], axes[1]: primary X, Y touchpad
-        - axes[2], axes[3]: primary X (left, right), Y (up, down) thumbstick <-- what we want
-    */
-    axes: Readonly<number[]>
-}
+import type { XRInputData, VRDolly } from "./vr_controller.ts";
+import { type ActiveInteraction } from "./interaction_controller_base.ts";
+import { type ThreeToJolt } from "./threeToJolt.ts";
 
 export class VRMovementController extends MovementControllerBase {
+    private activeInteractions: {
+        left: ActiveInteraction | null,
+        right: ActiveInteraction | null
+    };
+
     private currentHorizontalSens: number;
     private maxHorizontalSens: number;
     private horizontalSensAccelerationRate: number;
@@ -35,9 +23,13 @@ export class VRMovementController extends MovementControllerBase {
     private moveSpeedAccelerationThreshold: number;
 
     constructor(
-        renderer: THREE.WebGLRenderer,
-        movementObject: THREE.Object3D,
+        movementObject: VRDolly,
+        threeToJolt: ThreeToJolt,
         timeDelta: {current: number},
+        activeInteractions: {
+            left: ActiveInteraction | null,
+            right: ActiveInteraction | null
+        },
 
         verticalSens: number,
         horizontalSens: number,
@@ -52,7 +44,10 @@ export class VRMovementController extends MovementControllerBase {
         sprintSpeed: number
     ) {
         // init the base interface class
-        super(renderer, movementObject, timeDelta, verticalSens, horizontalSens, moveSpeed, sprintSpeed);
+        super(movementObject, threeToJolt, timeDelta, verticalSens, horizontalSens, moveSpeed, sprintSpeed);
+
+        // init the additional references
+        this.activeInteractions = activeInteractions;
 
         // init the additional params
         this.currentHorizontalSens = horizontalSens;
@@ -78,16 +73,9 @@ export class VRMovementController extends MovementControllerBase {
     }
 
     // run this in the render loop
-    public update(): void {
-        const XRSession: XRSession | null = this.renderer.xr.getSession();
-
-        if (XRSession === null) {
-            console.warn("XR session is not enabled");
-            return;
-        }
-
+    public update(session: XRSession): void {   
         // access the native XR API by mozilla
-        XRSession.inputSources.forEach((inputSource: XRInputSource) => {
+        session.inputSources.forEach((inputSource: XRInputSource) => {
             if (inputSource.gamepad === undefined) {
                 console.warn("There is no gamepad that exists for this input source: ", inputSource);
                 return;
@@ -112,6 +100,11 @@ export class VRMovementController extends MovementControllerBase {
 
     // updates the rotation of the dolly
     protected updateRotation(rightControllerData: XRInputData): void {
+        if (this.movementObject.body === null) {
+            console.warn("The movement object's body hasn't been initialized");
+            return;
+        }
+
         /*
             - buttons[0]: primary trigger
             - buttons[1]: primary squeeze (grip)
@@ -146,18 +139,45 @@ export class VRMovementController extends MovementControllerBase {
         }
 
         // now calculate the rotation in degrees
-        const targetRotationDeg: number = (
-            -paddleHorizontalShift * this.currentHorizontalSens * this.timeDelta.current
+        const additionalRotationDeg: number = (
+            // we have to evaluate if this value is equal to 0 because -shift/shift returns NaN when we divide anything by 0...
+            paddleHorizontalShift === 0 ?
+            0 :
+            // paddle horizontal shift is used as the direction here (so whether we are rotating left or right)
+            -paddleHorizontalShift/Math.abs(paddleHorizontalShift) * this.currentHorizontalSens * this.timeDelta.current
         );
 
-        // rotate the dolly by the rotation (convert it to radians first though)
-        this.movementObject.rotateY(
-            targetRotationDeg * Math.PI/180
+        // rotate the dolly body by the rotation 
+
+        // get the additional rotation in terms of a quaternion
+        const additionalRot: THREE.Quaternion = (
+            new THREE.Quaternion().setFromEuler(
+                new THREE.Euler(0, additionalRotationDeg * Math.PI/180, 0)
+            )
+        );
+
+        // get the current world rotation of the body
+        const bodyCurrentWorldRot: THREE.Quaternion = new THREE.Quaternion();
+        this.movementObject.body.getWorldQuaternion(bodyCurrentWorldRot);
+
+        // calculate the net rot
+        const netRot: THREE.Quaternion = bodyCurrentWorldRot.multiply(additionalRot);
+
+        // set the body to the net rotation
+        this.threeToJolt.updateThreeToJoltBody(
+            this.movementObject.body,
+            {position: null, rotation: netRot},
+            null
         );
     }
 
     // updates the position of the dolly
     protected updatePosition(leftControllerData: XRInputData): void {
+        if (this.movementObject.body === null) {
+            console.warn("The movement object's body hasn't been initialized");
+            return;
+        }
+
         /*
             - buttons[0]: primary trigger
             - buttons[1]: primary squeeze (grip)
@@ -173,12 +193,25 @@ export class VRMovementController extends MovementControllerBase {
 
         // get how much the paddles has moved on the axes
         const paddleHorizontalShift: number = leftControllerData.axes[2] ?? 0;
-        const paddleVerticalShift: number = leftControllerData.axes[3] ?? 0;
+        const paddleVerticalShift: number = (
+            /*
+                if the vertical axes of the paddle is undefined OR the user is currently interacting with something on their
+                left controller, set the vertical shift to 0 
+
+                if interacting, the vertical axes will be used for moving the interacted object back and towards the player
+            */
+            leftControllerData.axes[3] === undefined || this.activeInteractions.left !== null ?
+            0 :
+            leftControllerData.axes[3]
+        );
 
         // calculate the normalized movement vector pointing in the same direction as the dolly's forward
-        const movementVector: THREE.Vector3 = (
+        const bodyCurrentWorldRot: THREE.Quaternion = new THREE.Quaternion();
+        this.movementObject.body.getWorldQuaternion(bodyCurrentWorldRot);
+
+        const movementVectorNormalized: THREE.Vector3 = (
             new THREE.Vector3(paddleHorizontalShift, 0, paddleVerticalShift)
-            .applyQuaternion(this.movementObject.quaternion.clone())
+            .applyQuaternion(bodyCurrentWorldRot)
             .normalize()
         );
 
@@ -198,7 +231,7 @@ export class VRMovementController extends MovementControllerBase {
 
         // like updateRotation(), updatePosition() also has a gradual acceleration mechanic (on top of the sprint speed)
     
-        // if the normalized shift is greater than the acceleration threshold
+        // if either shift in the vertical or horizontal axes has a greater magnitude than the acceleration threshold
         if (
             Math.max(
                 Math.abs(paddleHorizontalShift), Math.abs(paddleVerticalShift)
@@ -216,8 +249,22 @@ export class VRMovementController extends MovementControllerBase {
             this.currentMoveSpeed = this.moveSpeed;
         }
 
-        this.movementObject.position.add(
-            movementVector.multiplyScalar(this.currentMoveSpeed * this.timeDelta.current)
+        // move the movement object's body now
+        
+        // first calculate the velocity
+        const velocity: THREE.Vector3 = (
+            // this scales the movement vector to the given distance
+            movementVectorNormalized
+            .multiplyScalar(this.currentMoveSpeed * this.timeDelta.current)
+            // this makes sure that the we will be at that at the movement vector's given pos in the next frame
+            .multiplyScalar(1/this.timeDelta.current)
+        );
+
+        // then update the body
+        this.threeToJolt.updateThreeToJoltBody(
+            this.movementObject.body,
+            null,
+            {velocity: velocity, angularVelocity: null, force: null, preserveGravity: true}
         );
     }   
 }
