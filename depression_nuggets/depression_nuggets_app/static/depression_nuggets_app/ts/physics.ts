@@ -588,8 +588,8 @@ export class Physics {
 
     // create a physics cube shape
     public createCubePhysicsBody(
-        position: JOLT.RVec3, 
-        rotation: JOLT.Quat,
+        worldPosition: JOLT.RVec3, 
+        worldRotation: JOLT.Quat,
         halfExtent: JOLT.Vec3, 
         motionType: JOLT.EMotionType, 
         layer: number,
@@ -602,24 +602,26 @@ export class Physics {
             return null;
         }
 
+        // create the cube shape
         let shape: JOLT.BoxShape = new Jolt.BoxShape(halfExtent, 0.05, undefined);
 
-        let creationSettings: JOLT.BodyCreationSettings = new Jolt.BodyCreationSettings(
-            shape, position, rotation, motionType, layer
+        // create the body from the shape (clean up of vecs and quats are done in return fn)
+        return this.createBodyFromShape(
+            shape, 
+            worldPosition,
+            worldRotation,
+            motionType,
+            layer,
+            mass,
+            restitution,
+            degreesOfFreedom
         );
-        creationSettings.mMassPropertiesOverride.mMass = mass;
-        creationSettings.mRestitution = restitution;
-        creationSettings.mAllowedDOFs = degreesOfFreedom;
-
-        let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
-        this.cleanUp(position, rotation, halfExtent, creationSettings);
-
-        return body;
     }
 
     // creates a physics sphere shape
     public createSpherePhysicsBody(
-        position: JOLT.RVec3, 
+        worldPosition: JOLT.RVec3, 
+        worldRotation: JOLT.Quat,
         radius: number, 
         motionType: JOLT.EMotionType, 
         layer: number,
@@ -632,25 +634,26 @@ export class Physics {
             return null;
         }
 
+        // create the sphere shape
         let shape: JOLT.SphereShape = new Jolt.SphereShape(radius, undefined);
 
-        let creationSettings = new Jolt.BodyCreationSettings(
-            shape, position, Jolt.Quat.prototype.sIdentity(), motionType, layer
+        // create the body from the shape (clean up of vecs and quats are done in return fn)
+        return this.createBodyFromShape(
+            shape, 
+            worldPosition,
+            worldRotation,
+            motionType,
+            layer,
+            mass,
+            restitution,
+            degreesOfFreedom
         );
-        creationSettings.mMassPropertiesOverride.mMass = mass;
-        creationSettings.mRestitution = restitution;
-        creationSettings.mAllowedDOFs = degreesOfFreedom;
-
-        let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
-        this.cleanUp(position, creationSettings);
-
-        return body;
     }
 
     // create a cylinder physics shape
     public createCylinderPhysicsBody(
-        position: JOLT.RVec3, 
-        rotation: JOLT.Quat,
+        worldPosition: JOLT.RVec3, 
+        worldRotation: JOLT.Quat,
         halfHeight: number,
         radius: number,
         convexRadius: number,
@@ -665,22 +668,22 @@ export class Physics {
             return null;
         }
 
+        // create the cylinder shape
         let shape: JOLT.CylinderShape = new Jolt.CylinderShape(
             halfHeight, radius, convexRadius, undefined
         );
 
-        let creationSettings = new Jolt.BodyCreationSettings(
-            shape, position, Jolt.Quat.prototype.sIdentity(), motionType, layer
+        // create the body from the shape (clean up of vecs and quats are done in return fn)
+        return this.createBodyFromShape(
+            shape, 
+            worldPosition,
+            worldRotation,
+            motionType, 
+            layer,
+            mass, 
+            restitution, 
+            degreesOfFreedom
         );
-        creationSettings.mMassPropertiesOverride.mMass = mass;
-        creationSettings.mRestitution = restitution;
-        creationSettings.mRotation = rotation;
-        creationSettings.mAllowedDOFs = degreesOfFreedom;
-
-        let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
-        this.cleanUp(position, rotation, creationSettings);
-
-        return body;
     }
 
     // creates a three mesh for a given shape
@@ -714,6 +717,85 @@ export class Physics {
         geometry.computeVertexNormals();
 
         return geometry;
+    }
+
+    // creates a jolt shape from the given three mesh
+    public createShapeForMesh(
+        mesh: THREE.Mesh
+    ): JOLT.Shape | null {
+        // retrieve the vertex positions buffer/array from the mesh
+        const positionAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute = (
+            mesh.geometry.getAttribute("position")
+        );
+
+        // create temp vectors (of both jolt and three datatypes) to hold the vertex positions 
+        const vertex: THREE.Vector3 = new THREE.Vector3();
+        const joltVec: JOLT.Vec3 = new Jolt.Vec3();
+
+        // create a convex hull shape setting (assuming the mesh is not a standard geometric shape)
+        const shapeSettings: JOLT.ConvexHullShapeSettings = new Jolt.ConvexHullShapeSettings();
+
+        // iterate through the buffer
+        for (let i = 0; i < positionAttr.count; i++) {
+            // retrieve the vertex pos from the given index of the bugger
+            vertex.fromBufferAttribute(positionAttr, i);
+            // convert that to a jolt data type
+            joltVec.Set(vertex.x, vertex.y, vertex.z);
+            // add that as a point to the shape settings
+            shapeSettings.mPoints.push_back(joltVec);
+        }
+
+        // create the shape result
+        const shapeResult: JOLT.ShapeResult = shapeSettings.Create();
+
+        // send the shape settings and the temp jolt vec to garbage collection
+        this.cleanUp(shapeSettings, joltVec);
+
+        /*
+            sometmes, the vertices cannot be converted into a valid shape; in those cases,
+            just return null
+        */
+        if (!shapeResult.IsValid()) {
+            console.warn("Could not create a valid shape from the vertices of the given mesh: ", mesh);
+            return null;
+        }
+
+        // return the actual shape from the results
+        return shapeResult.Get();
+    }
+
+    // creates a body from the given jolt shape
+    public createBodyFromShape(    
+        shape: JOLT.Shape,
+        worldPosition: JOLT.RVec3,
+        worldRotation: JOLT.Quat,
+        motionType: JOLT.EMotionType, 
+        layer: number,
+        mass: number, 
+        restitution: number,
+        degreesOfFreedom: JOLT.EAllowedDOFs
+    ): JOLT.Body | null {
+        if (this.bodyInterface === null) {
+            console.warn("Body interface doesn't exist");
+            return null;
+        }
+
+        // create a body creation settings with the given params
+        let creationSettings: JOLT.BodyCreationSettings = new Jolt.BodyCreationSettings(
+            shape, worldPosition, worldRotation, motionType, layer
+        );
+        // modify the misc physics related params as well 
+        creationSettings.mMassPropertiesOverride.mMass = mass;
+        creationSettings.mRestitution = restitution;
+        creationSettings.mAllowedDOFs = degreesOfFreedom;
+
+        // create the body
+        let body: JOLT.Body = this.bodyInterface.CreateBody(creationSettings);
+
+        // clean up any temp variables used
+        this.cleanUp(worldPosition, worldRotation, creationSettings);
+
+        return body;
     }
 
     // sets up items for garbage collection

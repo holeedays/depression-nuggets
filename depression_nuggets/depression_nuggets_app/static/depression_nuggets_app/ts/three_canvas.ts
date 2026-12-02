@@ -112,12 +112,23 @@ export class ThreeCanvas {
             if (this.MK.InteractionController.crosshair !== null)
                  this.scene.remove(this.MK.InteractionController.crosshair);
 
-            // add the VR dolly 
-            if (this.VR.Dolly.body !== null) {
-                // add it to the scene
-                this.scene.add(this.VR.Dolly.body);
+            // add the VR dolly and the raycast geometry
+            if (this.VR.Dolly.body !== null && this.VR.Dolly.controllers !== null) {
+                // destructure the needed properties from the dolly
+                const {body, controllers} = this.VR.Dolly;
+
+                // add the corresponding items to the scene
+                this.scene.add(
+                    body,
+                    /*
+                        the raycaster geometry will be in world pos to avoid weird bugs changing it in local space
+                        (lines are really funky)
+                    */
+                    controllers.left.raycasterGeometry,
+                    controllers.right.raycasterGeometry
+                );
                 // add the VR dolly back to the physics scene
-                this.threeToJolt.togglePhysicsForThreeObj(this.VR.Dolly.body, false);
+                this.threeToJolt.togglePhysicsForThreeObj(body, false);
 
                 // and set its position
                 const newPos: THREE.Vector3 = new THREE.Vector3(0, -2, 5);

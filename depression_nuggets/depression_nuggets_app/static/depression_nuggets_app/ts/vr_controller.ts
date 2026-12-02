@@ -5,24 +5,23 @@ import { VRMovementController } from "./vr_movement_controller.ts";
 import { ThreeToJolt } from "./threeToJolt.ts";
 import { LAYER, Jolt } from "./physics.ts";
 
-import { 
-    VRButton, 
-    XRControllerModelFactory,
-    OculusHandModel,
-    OculusHandPointerModel
-} from "three/addons/Addons.js";
+import { VRButton, XRControllerModelFactory } from "three/addons/Addons.js";
 
 import { type CameraType, createCamera } from "./camera.ts";
 
+
+export interface Controller {
+    root: THREE.XRTargetRaySpace,
+    grip: THREE.XRGripSpace,
+    raycasterGeometry: THREE.Line 
+}
 
 export interface VRDolly {
     cam: THREE.PerspectiveCamera | THREE.OrthographicCamera
     body: THREE.Object3D | null,
     controllers: {
-        left: THREE.XRTargetRaySpace, 
-        right: THREE.XRTargetRaySpace,
-        leftGrip: THREE.XRGripSpace,
-        rightGrip: THREE.XRGripSpace
+        left: Controller,
+        right: Controller
     } | null
 }
 
@@ -201,6 +200,32 @@ export class VRController {
 
     // sets up the controllers and puts them into the scene + sets variables/fields relating to the controllers
     private initControllers(): void {
+        // get the controllers 
+        const [[leftController, leftControllerGrip], [rightController, rightControllerGrip]] = this.getControllers();
+
+        // set references to these controllers + grips in our dolly obj field
+        this.dolly.controllers = {
+            left: {
+                root: leftController,
+                grip: leftControllerGrip,
+                raycasterGeometry: this.createRaycasterGeometry()
+            },
+            right: {
+                root: rightController,
+                grip: rightControllerGrip,
+                raycasterGeometry: this.createRaycasterGeometry()
+            }
+        };
+    }
+
+    /*
+        retrieves the controllers and its grips 
+
+        returns a tuple of this structure: [[leftController, leftControllerGrip],[rightController, rightControllerGrip]]
+    */
+    private getControllers(): [
+        [THREE.XRTargetRaySpace, THREE.XRGripSpace],[THREE.XRTargetRaySpace, THREE.XRGripSpace]
+    ] {
         // get the XR manager from the renderer
         const XRManager: THREE.WebXRManager = this.renderer.xr;
 
@@ -229,13 +254,30 @@ export class VRController {
             controllerModelFactory.createControllerModel(rightControllerGrip)
         );
 
-        // set references to these controllers + grips in our dolly obj field
-        this.dolly.controllers = {
-            left: leftController, 
-            right: rightController, 
-            leftGrip: leftControllerGrip, 
-            rightGrip: rightControllerGrip
-        };
+        return [[leftController, leftControllerGrip],[rightController, rightControllerGrip]];
+    }
+
+    // creates a raycaster geometry line (signifies where the vr controller is pointing at)
+    private createRaycasterGeometry(
+        startPos: THREE.Vector3 = new THREE.Vector3(0, 0, 0),
+        endPos: THREE.Vector3 = new THREE.Vector3(0, 0, -1),
+        color: string | number = 0xffff00
+    ): THREE.Line {
+        // create a new geometry pointing towards the camera's forward
+        const geometry: THREE.BufferGeometry = new THREE.BufferGeometry().setFromPoints([
+            startPos,
+            endPos
+        ]);
+
+        // create a line from the given geometry
+        const lineMaterial: THREE.LineBasicMaterial = new THREE.LineBasicMaterial({color: color});
+        const line: THREE.Line = new THREE.Line(geometry, lineMaterial);
+        line.name = "line";
+
+        // DO NOT SET SCALE, STUFF WILL BREAK
+        // line.scale.z = 100;
+
+        return line;
     }
 
     // inits the base transforms for the dolly
@@ -270,12 +312,16 @@ export class VRController {
 
         // set the position and other misc features for the dolly
         body.name = "dolly";
+        /*
+            NOTE: Do not parent the raycaster geometry into the dolly, only the controller root + grips 
+            for each controller obj, we'll add that as separate objs in world space
+        */
         body.add(
             cam,
-            controllers.left,
-            controllers.right,
-            controllers.leftGrip,
-            controllers.rightGrip
+            controllers.left.root,
+            controllers.right.root,
+            controllers.left.grip,
+            controllers.right.grip
         );
     }
 

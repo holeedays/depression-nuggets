@@ -1,9 +1,8 @@
 import * as THREE from "three";
 import { InteractionControllerBase, type ActiveInteraction } from "./interaction_controller_base.ts";
 import { ThreeToJolt } from "./threeToJolt.ts";
-import type { XRInputData, VRDolly } from "./vr_controller.ts";
+import type { XRInputData, VRDolly, Controller } from "./vr_controller.ts";
 import { clamp, getVelocity } from "./utils.ts";
-import { defined } from "three/tsl";
 
 
 export class VRInteractionController extends InteractionControllerBase {
@@ -56,8 +55,6 @@ export class VRInteractionController extends InteractionControllerBase {
     public init(): void {
         // init the controllers (and their associated event logic)
         this.initInteractionControls();
-        // init the raycast geometry (mainly for visual purposes)
-        this.initRaycasterGeometry();
     };
 
     // init the controllers field and add the event logic tied to each controller
@@ -83,9 +80,12 @@ export class VRInteractionController extends InteractionControllerBase {
             if (this.dolly.controllers === null)
                 return;
 
-            if (ev.target === this.dolly.controllers.left)
+            // destructure the left and right controller obj from the dolly
+            const {left, right} = this.dolly.controllers;
+
+            if (ev.target === left.root)
                 this.isSelectingLeft = true;
-            if (ev.target === this.dolly.controllers.right)
+            if (ev.target === right.root)
                 this.isSelectingRight = true;
         };
 
@@ -102,9 +102,12 @@ export class VRInteractionController extends InteractionControllerBase {
             if (this.dolly.controllers === null)
                 return;
             
-            if (ev.target === this.dolly.controllers.left)
+            // destructure the left and right controller obj from the dolly
+            const {left, right} = this.dolly.controllers;
+
+            if (ev.target === left.root)
                 this.isSelectingLeft = false;
-            if (ev.target === this.dolly.controllers.right)
+            if (ev.target === right.root)
                 this.isSelectingRight = false;
         }
 
@@ -114,37 +117,12 @@ export class VRInteractionController extends InteractionControllerBase {
         // destructure the left/right controller for legibility purposes
         const {left, right} = this.dolly.controllers;
 
-        // attach selectstart and selectend event listeners to both controllers
-        left.addEventListener("selectstart", onSelectStart);
-        left.addEventListener("selectend", onSelectEnd);
-        right.addEventListener("selectstart", onSelectStart);
-        right.addEventListener("selectend", onSelectEnd);
+        // attach selectstart and selectend event listeners to both controller roots
+        left.root.addEventListener("selectstart", onSelectStart);
+        left.root.addEventListener("selectend", onSelectEnd);
+        right.root.addEventListener("selectstart", onSelectStart);
+        right.root.addEventListener("selectend", onSelectEnd);
     };
-
-    // inits the lines that come out of the VR controllers
-    private initRaycasterGeometry(): void {
-        if (this.dolly.controllers === null) {
-            console.warn("Controllers have not been initialized");
-            return;
-        }
-
-        // create a new geometry pointing towards the camera's forward
-        const geometry: THREE.BufferGeometry = new THREE.BufferGeometry().setFromPoints([
-            new THREE.Vector3(0, 0, 0),
-            new THREE.Vector3(0, 0, -1)
-        ]);
-
-        // create a line from the given geometry
-        const lineMaterial: THREE.LineBasicMaterial = new THREE.LineBasicMaterial({color: 0xffff00});
-        const line: THREE.Line = new THREE.Line(geometry, lineMaterial);
-        line.name = "line";
-        // scale the z, longer would be fine in this case
-        line.scale.z = 50;  
-
-        // parent a copy of the line to the controllers
-        this.dolly.controllers.left.add(line.clone());
-        this.dolly.controllers.right.add(line.clone());
-    }
 
     // updates the interaction controller, run this thru the render loop
     public update(session: XRSession): void {
@@ -178,10 +156,10 @@ export class VRInteractionController extends InteractionControllerBase {
         const leftControllerWorldPos: THREE.Vector3 = new THREE.Vector3();
         const rightControllerWorldPos: THREE.Vector3 = new THREE.Vector3();
         // set the quaternions and positions
-        left.getWorldQuaternion(leftControllerWorldQuat);
-        right.getWorldQuaternion(rightControllerWorldQuat);
-        left.getWorldPosition(leftControllerWorldPos);
-        right.getWorldPosition(rightControllerWorldPos);
+        left.root.getWorldQuaternion(leftControllerWorldQuat);
+        right.root.getWorldQuaternion(rightControllerWorldQuat);
+        left.root.getWorldPosition(leftControllerWorldPos);
+        right.root.getWorldPosition(rightControllerWorldPos);
 
         // get the directions for where the raycast should be looking at
         const leftControllerForward: THREE.Vector3 = (
@@ -219,6 +197,9 @@ export class VRInteractionController extends InteractionControllerBase {
         const leftControllerResults: THREE.Intersection[] = raycastResults[0];
         const rightControllerResults: THREE.Intersection[] = raycastResults[1];
 
+        // get the controllers property from the dolly
+        const controllers: {left: Controller, right: Controller} = this.dolly.controllers;
+
         // check the event logic relating to the left controller
 
         /*
@@ -232,7 +213,7 @@ export class VRInteractionController extends InteractionControllerBase {
         ) {
             // pick up the object
             this.activeInteractions.left = this.activateInteraction(
-                this.dolly.controllers.left, leftControllerResults
+                controllers.left.root, leftControllerResults
             ); 
 
             // destructure the active interactions object for readability purposes for the following if statement
@@ -276,7 +257,7 @@ export class VRInteractionController extends InteractionControllerBase {
             this.activeInteractions.right === null
         ) {
             this.activeInteractions.right = this.activateInteraction(
-                this.dolly.controllers.right, rightControllerResults
+                controllers.right.root, rightControllerResults
             );
             
             // destructure the active interactions object for readability purposes for the following if statement
@@ -395,12 +376,15 @@ export class VRInteractionController extends InteractionControllerBase {
         // get the XR session data of the left and right controller
         const sessionData: [XRInputData | null, XRInputData | null] = this.getXRSessionData(session);
 
+        // get the controllers property from the dolly
+        const controllers: {left: Controller, right: Controller} = this.dolly.controllers;
+
         if (this.activeInteractions.left !== null && sessionData[0] !== null) {
             // update the current hold dist of the active interaction obj
             this.updateCurrentHoldDist(sessionData[0], this.activeInteractions.left);
             // update the active interaction
             this.updateActiveInteraction(
-                this.dolly.controllers.left, this.activeInteractions.left
+                controllers.left, this.activeInteractions.left
             );
         }
         if (this.activeInteractions.right !== null && sessionData[1]) {
@@ -408,9 +392,13 @@ export class VRInteractionController extends InteractionControllerBase {
             this.updateCurrentHoldDist(sessionData[1], this.activeInteractions.right);
             // update the active interaction
             this.updateActiveInteraction(
-                this.dolly.controllers.right, this.activeInteractions.right
+                controllers.right, this.activeInteractions.right
             );    
         }
+
+        // update the raycaster geometry for both controllers regardless if they are currently interacting with something or not
+        this.updateRaycasterGeometry(controllers.left, this.activeInteractions.left);
+        this.updateRaycasterGeometry(controllers.right, this.activeInteractions.right);
     }
 
     // gets the XR input data of the left and right controller
@@ -479,15 +467,15 @@ export class VRInteractionController extends InteractionControllerBase {
 
     // updates an active interaction provided the given controller and the current active interaction obj
     protected updateActiveInteraction(
-        controller: THREE.XRTargetRaySpace,
-        currentActiveInteraction: ActiveInteraction
+        controller: Controller,
+        currentActiveInteraction: ActiveInteraction 
     ): void {
         // destructure the needed properties 
         const {intersection, initialLocalMatrix, previousWorldPositions, currentHoldDist} = currentActiveInteraction;
 
         // get the new transforms for the interactable obj
         const {newPos, newQuat, newScale} = this.getNewTransform(
-            controller, initialLocalMatrix, currentHoldDist
+            controller.root, initialLocalMatrix, currentHoldDist
         );
 
         // get the velocity based on the new position of the interacted obj
@@ -510,6 +498,55 @@ export class VRInteractionController extends InteractionControllerBase {
             null,
             {velocity: velocity, angularVelocity: null, force: null, preserveGravity: false}
         );
+    }
+
+    // updates the raycaster geometry associated with this controller 
+    private updateRaycasterGeometry(
+        controller: Controller,
+        currentActiveInteraction: ActiveInteraction | null
+    ): void {
+        // retrieve the the controller root (this is the controller device itself)
+        const controllerRoot: THREE.XRTargetRaySpace = controller.root;
+
+        // the start position is equal to the controller's world position
+        const startPos: THREE.Vector3 = new THREE.Vector3();
+        controllerRoot.getWorldPosition(startPos);
+
+        /*
+            end position depends on whether we are currently holding something on the controller right now
+
+            for now, we'll init it to the camera's forward
+        */
+        let endPos: THREE.Vector3 = new THREE.Vector3(0, 0, -1);
+
+        // if this controller is currently not interacting with anything
+        if (currentActiveInteraction === null) {
+            // get the world rotation of the controller
+            const controllerRotWorldRot: THREE.Quaternion = new THREE.Quaternion();
+            controllerRoot.getWorldQuaternion(controllerRotWorldRot);
+
+            // end position of the line = cam forward * max hold dist * controller rot + startpos
+            endPos = (
+                endPos
+                .multiplyScalar(this.maxHoldDist)
+                .applyQuaternion(controllerRotWorldRot)
+                .add(startPos)
+            );
+        } 
+        // if the controller is interacting with something
+        else {
+            // get the interacted obj
+            const interactedObj: THREE.Object3D = currentActiveInteraction.intersection.object;
+            // end pos here just equals the position of the obj
+            interactedObj.getWorldPosition(endPos);
+        }
+
+        const raycaster: THREE.Line = controller.raycasterGeometry;
+        raycaster.geometry.setFromPoints([startPos, endPos]);
+        const bufferAttrib: THREE.BufferAttribute | THREE.InterleavedBufferAttribute = (
+            raycaster.geometry.getAttribute("position")
+        );
+        bufferAttrib.needsUpdate = true;
     }
 
     // calculates and returns the new pos, quat, scale of the interacted obj of the given local matrix and hold dist

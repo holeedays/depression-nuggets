@@ -157,6 +157,58 @@ export class ThreeToJolt {
         return cylinder;
     }
 
+    // creates a body from a given three mesh
+    public createPhysicsBodyForMesh(
+        mesh: THREE.Mesh,
+        motionType: JOLT.EMotionType, 
+        layer: number,
+        mass: number, 
+        restitution: number,
+        degreesOfFreedom: JOLT.EAllowedDOFs
+    ): void {
+        if (this.physics === null) {
+            console.warn("Physics hasn't been initialized");
+            return ;
+        }
+
+        // create the shape from the given mesh (this is a convex hull shape)
+        const shape: JOLT.Shape | null = this.physics.createShapeForMesh(mesh);
+        if (shape === null) {
+            console.warn("Could not create a shape from mesh: ", mesh);
+            return;
+        }
+
+        // get the mesh's world position (will be converted to jolt rvec dataype)
+        const meshWorldPos: THREE.Vector3 = new THREE.Vector3();
+        mesh.getWorldPosition(meshWorldPos);
+
+        // get the mesh's world rotation (will be converted to jolt quat dataype)
+        const meshWorldRot: THREE.Quaternion = new THREE.Quaternion();
+        mesh.getWorldQuaternion(meshWorldRot);
+
+        // create the jolt body
+        const body: JOLT.Body | null = this.physics.createBodyFromShape(
+            shape,
+            getJoltRVec3(meshWorldPos),
+            getJoltQuat(meshWorldRot),
+            motionType,
+            layer,
+            mass,
+            restitution,
+            degreesOfFreedom
+        );
+
+        if (body === null) {
+            console.warn("Could not create a jolt body from the given three mesh");
+            return;
+        }
+
+        // add the body to the physics sim
+        this.physics.addPhysicsBody(body);
+        // map the mesh to the body in the hash map
+        this.threeToJoltBodyHashMap.set(mesh, body);
+    }
+
     // updates three objs and their corresponding physics objs
     // run this in the render loop
     public update(): void {
