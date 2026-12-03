@@ -742,14 +742,26 @@ export class Physics {
         
         /*
             create a matrix representing the world scalar component of the mesh in a transform matrix
+            this also includes shearing (if the parent is non uniformly scaled and the mesh is rotated)
 
             since the the position and rotation are initialized during the body creation settings 
             (which is done after the shape is created [see the .createBodyFromShape() fn below] ), we only need to 
             extract the scale of the mesh and apply it to the vertex
         */
-        const worldScale: THREE.Vector3 = new THREE.Vector3();
-        mesh.getWorldScale(worldScale);
-        const scaleMatrix: THREE.Matrix4 = new THREE.Matrix4().makeScale(worldScale.x, worldScale.y, worldScale.z);
+        const worldPos: THREE.Vector3 = new THREE.Vector3();
+        const worldRot: THREE.Quaternion = new THREE.Quaternion();
+        mesh.getWorldPosition(worldPos);
+        mesh.getWorldQuaternion(worldRot);
+    
+        // create our scale and shear matrix
+        const scaleAndShearMatrix: THREE.Matrix4 = (
+            new THREE.Matrix4()
+            // a scale of (1, 1, 1) signifies no scaling
+            .compose(worldPos, worldRot, new THREE.Vector3(1, 1, 1))
+            .invert()
+            .multiply(mesh.matrixWorld)
+        );
+
 
         // retrieve the vertex positions buffer/array from the mesh
         const positionAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute = (
@@ -775,7 +787,7 @@ export class Physics {
                 since world pos and rot will be set during the creation of the jolt body, we'll 
                 simply apply the matrix representing the scalar component of the mesh
             */
-            vertex.applyMatrix4(scaleMatrix);
+            vertex.applyMatrix4(scaleAndShearMatrix);
             // convert that to a jolt data type
             joltVec.Set(vertex.x, vertex.y, vertex.z);
             // add that as a point to the shape settings
