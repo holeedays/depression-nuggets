@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { ThreeToJolt } from "./threeToJolt.ts";
 import { getVelocity } from "./utils.ts";
-import { max } from "three/tsl";
 
 // this represents the metadata surrounding an actively interacted obj
 export interface ActiveInteraction {
@@ -62,6 +61,7 @@ export abstract class InteractionControllerBase {
     protected abstract getNewTransform(...args: any[]): {
         newPos: THREE.Vector3, newQuat: THREE.Quaternion, newScale: THREE.Vector3
     } | null;
+
     /*
         updates the world pos array of the given active interaction obj based on the new position the 
         interacted obj is supposed to move to
@@ -158,6 +158,6 @@ export abstract class InteractionControllerBase {
         interactedObj.getWorldPosition(currentWorldPos);
 
         // return the velocity 
-        return getVelocity(pastWorldPos, currentWorldPos, this.timeDelta.current);
+        return getVelocity(pastWorldPos, currentWorldPos, this.timeDelta.current * frames);
     }
 }

@@ -36,6 +36,7 @@ export class MKController {
         timeDelta: {current: number},
         threeToJolt: ThreeToJolt,
         interactableObjs: THREE.Object3D[],
+        djangoConfig: HTMLDivElement | null,
 
         cameraSettings: {
             camType: CameraType,
@@ -105,6 +106,7 @@ export class MKController {
             threeToJolt,
             interactableObjs,
             timeDelta,
+            djangoConfig,
             raycastNear,
             raycastFar,
             crosshairSize,
@@ -126,7 +128,7 @@ export class MKController {
     private initDolly(): void {
         // create a body for the dolly
         this.dolly.body = this.threeToJolt.createCylinder(
-            {halfHeight: 1, radius: 1},
+            {halfHeight: 2, radius: 1},
             {color: 0x000000, transparent: true, opacity: 0},
             {position: new THREE.Vector3(), rotation: new THREE.Quaternion()},
             {   
@@ -135,6 +137,7 @@ export class MKController {
                 mass: 10, 
                 restitution: 0,
                 convexRadius: 0.05, 
+                linearDamping: 0.1,
                 degreesOfFreedom: (
                     Jolt.EAllowedDOFs_RotationY | 
                     Jolt.EAllowedDOFs_TranslationX |
@@ -144,6 +147,8 @@ export class MKController {
             }
         );
 
+        // update the position of the cam before childing it to the dolly body
+        this.dolly.cam.position.y += 1;
         // child the cam to the dolly body
         this.dolly.body.add(
             this.dolly.cam

@@ -9,6 +9,8 @@ export class MKInteractionController extends InteractionControllerBase {
     private activeInteraction: ActiveInteraction | null = null;
     private interactionControlToggled: boolean = false;
 
+    private djangoConfig: HTMLDivElement | null;
+
     private crosshairSize: THREE.Vector3;
     private crosshairDist: number;
     public crosshair: THREE.Sprite | null = null;
@@ -18,6 +20,7 @@ export class MKInteractionController extends InteractionControllerBase {
         threeToJolt: ThreeToJolt,
         sceneObjs: THREE.Object3D[],
         timeDelta: {current: number},
+        djangoConfig: HTMLDivElement | null,
 
         raycastNear: number,
         raycastFar: number,
@@ -29,6 +32,7 @@ export class MKInteractionController extends InteractionControllerBase {
 
         // init other references
         this.interactionOrigin = interactionOrigin;
+        this.djangoConfig = djangoConfig;
 
         // init the additional params
         this.crosshairSize = crosshairSize;
@@ -78,14 +82,13 @@ export class MKInteractionController extends InteractionControllerBase {
 
     // creates a crosshair sprite and stores the instance
     private initCrosshair(): void {
-        const djangoConfig: HTMLDivElement | null = document.querySelector("#django-config");
-        if (djangoConfig === null) {
+        if (this.djangoConfig === null) {
             console.warn("Django config doesn't exist");
             return;
         }
 
         // get the static assets path from the django config
-        const staticPath: string | undefined = djangoConfig.dataset.staticPath;
+        const staticPath: string | undefined = this.djangoConfig.dataset.staticPath;
         if (staticPath === undefined) {
             console.warn("Static path attribute has not been configured on the django config");
             return;

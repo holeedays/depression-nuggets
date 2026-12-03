@@ -1,3 +1,5 @@
+import * as THREE from "three";
+
 import type { ThreeToJolt } from "./threeToJolt.ts";
 import type { MKDolly } from "./mk_controller.ts";
 import type { VRDolly } from "./vr_controller.ts";
@@ -33,7 +35,7 @@ export abstract class MovementControllerBase {
         this.horizontalSens = horizontalSens;
         this.moveSpeed = moveSpeed;
         this.sprintSpeed = sprintSpeed;
-    }
+    } 
 
     public abstract init(): void;
     protected abstract initRotationControls(): void;

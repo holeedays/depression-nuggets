@@ -318,7 +318,12 @@ export class Physics {
         (e.g. sliding along one wall could lead into another wall)
         adds the allowed movement from each check into one final velocity
     */
-    private getNonClippingVelocity(body: JOLT.Body, currentVelocity: JOLT.Vec3, checkIterations: number = 8): JOLT.Vec3 {
+    private getNonClippingVelocity(
+        body: JOLT.Body, 
+        currentVelocity: JOLT.Vec3, 
+        dragFactor: number = 0.4,
+        checkIterations: number = 8
+    ): JOLT.Vec3 {
         // if there's no valid frame duration, we can't calculate a distance to cast
         // return a copy because the caller will garbage collect the returned vector
         if (!Number.isFinite(this.timeDelta.current) || this.timeDelta.current <= 0)
@@ -595,6 +600,7 @@ export class Physics {
         layer: number,
         mass: number, 
         restitution: number,
+        linearDamping: number,
         degreesOfFreedom: JOLT.EAllowedDOFs
     ): JOLT.Body | null {
         if (this.bodyInterface === null) {
@@ -614,6 +620,7 @@ export class Physics {
             layer,
             mass,
             restitution,
+            linearDamping,
             degreesOfFreedom
         );
     }
@@ -627,6 +634,7 @@ export class Physics {
         layer: number,
         mass: number, 
         restitution: number,
+        linearDamping: number,
         degreesOfFreedom: JOLT.EAllowedDOFs
     ): JOLT.Body | null {
         if (this.bodyInterface === null) {
@@ -646,6 +654,7 @@ export class Physics {
             layer,
             mass,
             restitution,
+            linearDamping,
             degreesOfFreedom
         );
     }
@@ -661,6 +670,7 @@ export class Physics {
         layer: number,
         mass: number, 
         restitution: number,
+        linearDamping: number,
         degreesOfFreedom: JOLT.EAllowedDOFs
     ): JOLT.Body | null {
         if (this.bodyInterface === null) {
@@ -682,6 +692,7 @@ export class Physics {
             layer,
             mass, 
             restitution, 
+            linearDamping,
             degreesOfFreedom
         );
     }
@@ -723,6 +734,23 @@ export class Physics {
     public createShapeForMesh(
         mesh: THREE.Mesh
     ): JOLT.Shape | null {
+        /*
+            force the mesh to auto update its world matrix (usually happens every frame in the render loop)
+            but we need to make sure we have the most up to date world matrix for our calculations below
+        */
+        mesh.updateWorldMatrix(true, false);
+        
+        /*
+            create a matrix representing the world scalar component of the mesh in a transform matrix
+
+            since the the position and rotation are initialized during the body creation settings 
+            (which is done after the shape is created [see the .createBodyFromShape() fn below] ), we only need to 
+            extract the scale of the mesh and apply it to the vertex
+        */
+        const worldScale: THREE.Vector3 = new THREE.Vector3();
+        mesh.getWorldScale(worldScale);
+        const scaleMatrix: THREE.Matrix4 = new THREE.Matrix4().makeScale(worldScale.x, worldScale.y, worldScale.z);
+
         // retrieve the vertex positions buffer/array from the mesh
         const positionAttr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute = (
             mesh.geometry.getAttribute("position")
@@ -739,6 +767,15 @@ export class Physics {
         for (let i = 0; i < positionAttr.count; i++) {
             // retrieve the vertex pos from the given index of the bugger
             vertex.fromBufferAttribute(positionAttr, i);
+            /*  
+                apply the transform matrix onto the vertex to represent the vertex in world space
+                (geometry buffers hold only untransformed vertices, the world matrix is separate and is
+                applied to the untransformed vertices)
+
+                since world pos and rot will be set during the creation of the jolt body, we'll 
+                simply apply the matrix representing the scalar component of the mesh
+            */
+            vertex.applyMatrix4(scaleMatrix);
             // convert that to a jolt data type
             joltVec.Set(vertex.x, vertex.y, vertex.z);
             // add that as a point to the shape settings
@@ -773,6 +810,7 @@ export class Physics {
         layer: number,
         mass: number, 
         restitution: number,
+        linearDamping: number,
         degreesOfFreedom: JOLT.EAllowedDOFs
     ): JOLT.Body | null {
         if (this.bodyInterface === null) {
@@ -787,6 +825,7 @@ export class Physics {
         // modify the misc physics related params as well 
         creationSettings.mMassPropertiesOverride.mMass = mass;
         creationSettings.mRestitution = restitution;
+        creationSettings.mLinearDamping = linearDamping;
         creationSettings.mAllowedDOFs = degreesOfFreedom;
 
         // create the body

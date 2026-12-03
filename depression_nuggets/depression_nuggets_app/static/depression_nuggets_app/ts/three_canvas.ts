@@ -1,12 +1,11 @@
 import * as THREE from "three";
+import type { GLTF } from "three/addons/Addons.js";
 
 import { MKController } from "./mk_controller.ts";
 import { VRController } from "./vr_controller.js";
 import { ThreeToJolt } from "./threeToJolt.ts";
+import { GLTFProcessor } from "./GLTF_processor.ts";
 import { Jolt, LAYER } from "./physics.ts";
-
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 export class ThreeCanvas {
     private scene: THREE.Scene;
@@ -17,11 +16,14 @@ export class ThreeCanvas {
     private targetCam: THREE.PerspectiveCamera | THREE.OrthographicCamera | null = null;
 
     private threeToJolt: ThreeToJolt;
+    private modelsProcessor: GLTFProcessor;
     private MK: MKController;
     private VR: VRController;
     private interactableObjs: THREE.Object3D[] = [];
 
     private VRIsEnabled: boolean = false;
+
+    private djangoConfig: HTMLDivElement | null;
 
     constructor (
         rendererOverloads: {
@@ -42,12 +44,20 @@ export class ThreeCanvas {
 
         // create a three to jolt obj (connects jolt physics bodies with three js meshes)
         this.threeToJolt = new ThreeToJolt(this.timeDelta);
-        // create a MK controller, pass the renderer, timeDelta, threeToJolt, and interactable objs array
+        
+        // create a GLTFProcessor to aid with loading in external GLTF models
+        this.modelsProcessor = new GLTFProcessor();
+
+        // init the django config field
+        this.djangoConfig = document.querySelector("#django-config");
+
+        // create a MK controller, pass the renderer, timeDelta, threeToJolt, interactable objs array, and django config
         this.MK = new MKController(
             this.renderer, 
             this.timeDelta, 
             this.threeToJolt, 
-            this.interactableObjs
+            this.interactableObjs,
+            this.djangoConfig
         );
         // create a VR controller as well, pass the renderer, timeDelta, threeToJolt, and interactable objs array
         this.VR = new VRController(
@@ -83,12 +93,16 @@ export class ThreeCanvas {
     private async init(): Promise<void> {
         // init the physics
         await this.threeToJolt.init();
+        // init the MK and VR controller
+        this.initControllers();
         // init the scene
         this.initScene();
+
+        await this.loadGLTFs();
     }
 
-    // sets up the scene before running update loops
-    private initScene(): void {
+    // inits and sets up anything related to the MK and VR controller 
+    private initControllers(): void {
         // init the MK controller
         this.MK.init();
         // init the VR controller
@@ -145,50 +159,6 @@ export class ThreeCanvas {
             this.threeToJolt.togglePhysicsForThreeObj(this.VR.Dolly.body, true);
         }
 
-        // create some cubes
-        const cubeOne: THREE.Mesh = this.threeToJolt.createCube(
-            {width: 0.5, height: 0.5, depth: 0.5}, 
-            {color: 0xff00ff, transparent: false, opacity: 1},
-            {position: new THREE.Vector3(3, 0, 0), rotation: new THREE.Quaternion()},
-            {
-                motionType: Jolt.EMotionType_Dynamic, 
-                layer: LAYER.MOVING, 
-                mass: 1, 
-                restitution: 0,
-                degreesOfFreedom: Jolt.EAllowedDOFs_All
-            }
-        );
-        const cubeTwo: THREE.Mesh = this.threeToJolt.createCube(
-            {width: 1, height: 1, depth: 1}, 
-            {color: 0xff0000, transparent: false, opacity: 1},
-            {position: new THREE.Vector3(-3, 0, 0), rotation: new THREE.Quaternion()},
-            {
-                motionType: Jolt.EMotionType_Dynamic, 
-                layer: LAYER.MOVING, 
-                mass: 2, 
-                restitution: 0,
-                degreesOfFreedom: Jolt.EAllowedDOFs_All
-            }
-        );
-        // create a floor
-        const floor: THREE.Mesh = this.threeToJolt.createCube(
-            {width: 15, height: 1, depth: 15}, 
-            {color: 0x00ff00, transparent: false, opacity: 1},
-            {position: new THREE.Vector3(0, -5, 0), rotation: new THREE.Quaternion()},
-            {
-                motionType: Jolt.EMotionType_Static, 
-                layer: LAYER.NON_MOVING, 
-                mass: 100, 
-                restitution: 0, 
-                degreesOfFreedom: Jolt.EAllowedDOFs_All
-            }
-        );
-
-        // add the created objs to our scene
-        this.scene.add(cubeOne, cubeTwo, floor);
-        // add the cubes we want to interact with to our array of interactable objs
-        this.interactableObjs.push(cubeOne, cubeTwo);
-
         // handle the MK controller's dolly and interaction controller here
         const {Dolly, InteractionController} = this.MK;
         if (Dolly.body !== null && InteractionController.crosshair !== null) {
@@ -204,6 +174,56 @@ export class ThreeCanvas {
         }
     }
 
+    // sets up the scene before running update loops
+    private initScene(): void {
+        // create some cubes
+        const cubeOne: THREE.Mesh = this.threeToJolt.createCube(
+            {width: 0.5, height: 0.5, depth: 0.5}, 
+            {color: 0xff00ff, transparent: false, opacity: 1},
+            {position: new THREE.Vector3(3, 0, 0), rotation: new THREE.Quaternion()},
+            {
+                motionType: Jolt.EMotionType_Dynamic, 
+                layer: LAYER.MOVING, 
+                mass: 1, 
+                restitution: 0,
+                linearDamping: 0.1,
+                degreesOfFreedom: Jolt.EAllowedDOFs_All
+            }
+        );
+        const cubeTwo: THREE.Mesh = this.threeToJolt.createCube(
+            {width: 1, height: 1, depth: 1}, 
+            {color: 0xff0000, transparent: false, opacity: 1},
+            {position: new THREE.Vector3(-3, 0, 0), rotation: new THREE.Quaternion()},
+            {
+                motionType: Jolt.EMotionType_Dynamic, 
+                layer: LAYER.MOVING, 
+                mass: 2, 
+                restitution: 0,
+                linearDamping: 0.1,
+                degreesOfFreedom: Jolt.EAllowedDOFs_All
+            }
+        );
+        // create a floor
+        // const floor: THREE.Mesh = this.threeToJolt.createCube(
+        //     {width: 15, height: 1, depth: 15}, 
+        //     {color: 0x00ff00, transparent: false, opacity: 1},
+        //     {position: new THREE.Vector3(0, -5, 0), rotation: new THREE.Quaternion()},
+        //     {
+        //         motionType: Jolt.EMotionType_Static, 
+        //         layer: LAYER.NON_MOVING, 
+        //         mass: 100, 
+        //         restitution: 0, 
+        //         linearDamping: 0.1,
+        //         degreesOfFreedom: Jolt.EAllowedDOFs_All
+        //     }
+        // );
+
+        // add the created objs to our scene
+        this.scene.add(cubeOne, cubeTwo);
+        // add the cubes we want to interact with to our array of interactable objs
+        this.interactableObjs.push(cubeOne, cubeTwo);
+    }
+
     // init any miscellaneous features/fns here
     private initMisc(): void {
         // during window resize, resize the three canvas to fit the size of the site
@@ -213,6 +233,50 @@ export class ThreeCanvas {
             // update the camera's aspect ratio
             this.targetCam?.updateProjectionMatrix();
         });
+    }
+
+    private async loadGLTFs(): Promise<void> {
+        if (this.djangoConfig === null) {
+            console.warn("Django config doesn't exist");
+            return;
+        }
+
+        // retrieve the static path from the django config
+        const staticPath: string | undefined = this.djangoConfig.dataset.staticPath;
+        if (staticPath === undefined) {
+            console.warn("Static path attribute is not configured on the django config");
+            return;
+        }
+
+        // get the model 
+        const model: GLTF = await this.modelsProcessor.loadGLTF(
+            staticPath + "depression_nuggets_app/3d_assets/test_export.glb"
+        );
+
+        // load the GLTF
+        this.scene.add(model.scene);
+        // edit its transforms
+        model.scene.position.y -= 3;
+        model.scene.scale.setScalar(0.2);
+        
+        // create physics bodies for each part of the GLTF
+        model.scene.traverse((child: THREE.Object3D) => {
+            if (child instanceof THREE.Mesh) {
+                this.threeToJolt.createPhysicsBodyForMesh(
+                    child,
+                    Jolt.EMotionType_Kinematic,
+                    LAYER.NON_MOVING,
+                    100,
+                    0,
+                    0.1,
+                    Jolt.EAllowedDOFs_All
+                );
+            }
+        });
+
+        // you need ambient light for the actual gltf to render for some reason
+        const ambientLight = new THREE.AmbientLight( 0xffffff, 0.4 );
+        this.scene.add( ambientLight );
     }
 
     // this is our parent function that holds any functions that wants to update... similar to unity

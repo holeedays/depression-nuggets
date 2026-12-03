@@ -25,7 +25,15 @@ export class MKMovementController extends MovementControllerBase {
         sprintSpeed: number
     ) {
         // init the base class/interface
-        super(movementObject, threeToJolt, timeDelta, verticalSens, horizontalSens, moveSpeed, sprintSpeed);
+        super(
+            movementObject, 
+            threeToJolt, 
+            timeDelta, 
+            verticalSens, 
+            horizontalSens, 
+            moveSpeed, 
+            sprintSpeed
+        );
 
         // set the other references
         this.renderer = renderer;

@@ -40,6 +40,7 @@ export class ThreeToJolt {
             layer: number, 
             mass: number, 
             restitution: number, 
+            linearDamping: number,
             degreesOfFreedom: JOLT.EAllowedDOFs 
         } | null = null
     ): THREE.Mesh {
@@ -61,7 +62,7 @@ export class ThreeToJolt {
         // if physics are enabled, set the settings for it
         if (physics !== null) {
             // destructure the needed properties from the physics obj
-            const {motionType, layer, mass, restitution, degreesOfFreedom} = physics;
+            const {motionType, layer, mass, restitution, linearDamping, degreesOfFreedom} = physics;
 
             // creates the cube physics body
             const cubePhysicsBody: JOLT.Body | null = this.physics.createCubePhysicsBody(
@@ -74,6 +75,7 @@ export class ThreeToJolt {
                 layer,
                 mass,
                 restitution,
+                linearDamping,
                 degreesOfFreedom
             ); 
 
@@ -108,6 +110,7 @@ export class ThreeToJolt {
             mass: number, 
             restitution: number, 
             convexRadius: number,
+            linearDamping: number,
             degreesOfFreedom: JOLT.EAllowedDOFs 
         } | null = null
     ): THREE.Mesh {
@@ -130,7 +133,7 @@ export class ThreeToJolt {
 
         if (physics !== null) {
             // destructure the needed properties from the physics obj
-            const {motionType, layer, mass, restitution, convexRadius, degreesOfFreedom} = physics;
+            const {motionType, layer, mass, restitution, convexRadius, linearDamping, degreesOfFreedom} = physics;
 
             // creates the cylinder physics body
             const cylinderPhysicsBody: JOLT.Body | null = this.physics.createCylinderPhysicsBody(
@@ -143,6 +146,7 @@ export class ThreeToJolt {
                 layer,
                 mass,
                 restitution,
+                linearDamping,
                 degreesOfFreedom
             ); 
 
@@ -164,6 +168,7 @@ export class ThreeToJolt {
         layer: number,
         mass: number, 
         restitution: number,
+        linearDamping: number,
         degreesOfFreedom: JOLT.EAllowedDOFs
     ): void {
         if (this.physics === null) {
@@ -195,6 +200,7 @@ export class ThreeToJolt {
             layer,
             mass,
             restitution,
+            linearDamping,
             degreesOfFreedom
         );
 
@@ -230,7 +236,14 @@ export class ThreeToJolt {
                 const bodyPosThree: THREE.Vector3 = getThreeVec3(bodyPosJolt);
                 const bodyRotThree: THREE.Quaternion = getThreeQuat(bodyRotJolt);
 
-                // set the position and rotation of the three obj
+                // Jolt returns world transforms; Three children use parent-local
+                // transforms. Convert back before the GLB parent applies its scale.
+                if (threeObj.parent !== null) {
+                    threeObj.parent.worldToLocal(bodyPosThree);
+                    const parentRotation = new THREE.Quaternion();
+                    threeObj.parent.getWorldQuaternion(parentRotation);
+                    bodyRotThree.premultiply(parentRotation.invert());
+                }
                 threeObj.position.copy(bodyPosThree);
                 threeObj.quaternion.copy(bodyRotThree);
             });

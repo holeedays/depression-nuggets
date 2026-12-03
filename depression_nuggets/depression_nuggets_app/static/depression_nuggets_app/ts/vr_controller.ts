@@ -289,7 +289,7 @@ export class VRController {
 
         // create a body for the dolly
         this.dolly.body = this.threeToJolt.createCylinder(
-            {halfHeight: 1, radius: 1},
+            {halfHeight: 2, radius: 1},
             {color: 0x000000, transparent: true, opacity: 0},
             {position: new THREE.Vector3(), rotation: new THREE.Quaternion()},
             {   
@@ -298,6 +298,7 @@ export class VRController {
                 mass: 10, 
                 restitution: 0,
                 convexRadius: 0.05, 
+                linearDamping: 0.1,
                 degreesOfFreedom: (
                     Jolt.EAllowedDOFs_RotationY | 
                     Jolt.EAllowedDOFs_TranslationX |
@@ -312,6 +313,7 @@ export class VRController {
 
         // set the position and other misc features for the dolly
         body.name = "dolly";
+        cam.position.y += 1;
         /*
             NOTE: Do not parent the raycaster geometry into the dolly, only the controller root + grips 
             for each controller obj, we'll add that as separate objs in world space
