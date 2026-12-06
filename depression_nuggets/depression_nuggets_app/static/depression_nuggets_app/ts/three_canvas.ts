@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { GLTF } from "three/addons/Addons.js";
+import { RoomEnvironment, type GLTF } from "three/addons/Addons.js";
 
 import { MKController } from "./mk_controller.ts";
 import { VRController } from "./vr_controller.js";
@@ -250,7 +250,7 @@ export class ThreeCanvas {
 
         // get the model 
         const model: GLTF = await this.modelsProcessor.loadGLTF(
-            staticPath + "depression_nuggets_app/3d_assets/test_export.glb"
+            staticPath + "depression_nuggets_app/3d_assets/test_export_2.glb"
         );
 
         // load the GLTF
@@ -259,10 +259,56 @@ export class ThreeCanvas {
         model.scene.position.y -= 3;
         model.scene.scale.setScalar(0.2);
         
-        // create physics bodies for each part of the GLTF
+        // add the loaded meshes to the physics scene here...
+
+        // create a regular expression to find items whose parent contains '[ACTIVE]' in their name
+        const dynamicObjsRegexName: RegExp = new RegExp(/\[ACTIVE\]/);
+        // create a set to hold all objs that have been added to the physics scene
+        const addedObjs: Set<THREE.Object3D> = new Set();
+
+        // traverse the scene
         model.scene.traverse((child: THREE.Object3D) => {
-            if (child instanceof THREE.Mesh) {
-                this.threeToJolt.createPhysicsBodyForMesh(
+            // check if the child is either a group or mesh
+            if (!(child instanceof THREE.Mesh || child instanceof THREE.Group))
+                return;
+
+            // get the parent name of the child
+            const parentName: string = child.parent?.userData.name ?? "";
+            // get the name of the child
+            const name: string = child.userData.name;
+
+            // if the parent name of the child matches the regex
+            if (dynamicObjsRegexName.test(parentName)) {
+                // create a dynamic physics body for this group or mesh
+                this.threeToJolt.createPhysicsBodyForMeshOrGroup(
+                    child,
+                    Jolt.EMotionType_Dynamic,
+                    LAYER.MOVING,
+                    10,
+                    0,
+                    0.1,
+                    Jolt.EAllowedDOFs_All
+                );
+
+                /*
+                    in the case the child is a group, traverse through its tree and add all of its descendants 
+                    to the addedObjs set to prevent us from adding another physics body to its descendants (which
+                    can cause some weird defects)
+                
+                */
+                child.traverse((grandChild: THREE.Object3D) => addedObjs.add(grandChild)); 
+
+                // push the child into the array of interactable objs (to be used by the interaction controllers)
+                this.interactableObjs.push(child);
+            }
+            /*
+                if the obj's name does not match the regex (meaning it's not the grouping parent container of all the 
+                dyanmic object bodies [we want each object within the grouping parent container to have its own physics])
+                and the obj is not found in the addedObjs set yet
+            */
+            else if (!dynamicObjsRegexName.test(name) && !addedObjs.has(child)) {
+                // then we add a static/kinematic body to these meshes
+                this.threeToJolt.createPhysicsBodyForMeshOrGroup(
                     child,
                     Jolt.EMotionType_Kinematic,
                     LAYER.NON_MOVING,
@@ -271,12 +317,26 @@ export class ThreeCanvas {
                     0.1,
                     Jolt.EAllowedDOFs_All
                 );
+
+                // we also want to prevent repeatedly adding rigid bodies so we'll have to add these items 
+                // to the set as well
+                child.traverse((grandChild: THREE.Object3D) => addedObjs.add(grandChild)); 
             }
         });
 
         // you need ambient light for the actual gltf to render for some reason
-        const ambientLight = new THREE.AmbientLight( 0xffffff, 0.4 );
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
         this.scene.add( ambientLight );
+
+        // you also need a room environment (hdr material) to render metallic materials
+        const pmremGenerator: THREE.PMREMGenerator = new THREE.PMREMGenerator(this.renderer);
+        // we're just loading the default texture
+        const envTexture: THREE.CubeTexture = (
+            pmremGenerator
+            .fromScene(new RoomEnvironment())
+            .texture
+        );
+        this.scene.environment = envTexture;
     }
 
     // this is our parent function that holds any functions that wants to update... similar to unity

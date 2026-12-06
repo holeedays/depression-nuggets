@@ -6,11 +6,13 @@ import { Physics, Jolt, getJoltVec3, getJoltRVec3, getJoltQuat, getThreeVec3, ge
 
 export class ThreeToJolt {
     private physics: Physics;
+    private timeDelta: {current: number};
 
     public threeToJoltBodyHashMap: Map<THREE.Object3D,JOLT.Body> = new Map();
 
     constructor(timeDelta: {current: number}) {
         this.physics = new Physics(timeDelta);
+        this.timeDelta = timeDelta;
     }
 
     // init physics and related things that need to be initialized
@@ -161,9 +163,9 @@ export class ThreeToJolt {
         return cylinder;
     }
 
-    // creates a body from a given three mesh
-    public createPhysicsBodyForMesh(
-        mesh: THREE.Mesh,
+    // creates a body from a given three mesh or group
+    public createPhysicsBodyForMeshOrGroup(
+        meshOrGroup: THREE.Mesh | THREE.Group,
         motionType: JOLT.EMotionType, 
         layer: number,
         mass: number, 
@@ -176,20 +178,24 @@ export class ThreeToJolt {
             return ;
         }
 
-        // create the shape from the given mesh (this is a convex hull shape)
-        const shape: JOLT.Shape | null = this.physics.createShapeForMesh(mesh);
+        // create the shape from the given mesh (convex hull shape) or group (compound convex hull shape)
+        const shape: JOLT.Shape | null = (
+            meshOrGroup instanceof THREE.Mesh ? 
+            this.physics.createShapeForMesh(meshOrGroup) :
+            this.physics.createShapeForGroup(meshOrGroup)
+        );
         if (shape === null) {
-            console.warn("Could not create a shape from mesh: ", mesh);
+            console.warn("Could not create a shape from mesh or group: ", meshOrGroup);
             return;
         }
 
-        // get the mesh's world position (will be converted to jolt rvec dataype)
+        // get the mesh or group's world position (will be converted to jolt rvec dataype)
         const meshWorldPos: THREE.Vector3 = new THREE.Vector3();
-        mesh.getWorldPosition(meshWorldPos);
+        meshOrGroup.getWorldPosition(meshWorldPos);
 
-        // get the mesh's world rotation (will be converted to jolt quat dataype)
+        // get the mesh or group's world rotation (will be converted to jolt quat dataype)
         const meshWorldRot: THREE.Quaternion = new THREE.Quaternion();
-        mesh.getWorldQuaternion(meshWorldRot);
+        meshOrGroup.getWorldQuaternion(meshWorldRot);
 
         // create the jolt body
         const body: JOLT.Body | null = this.physics.createBodyFromShape(
@@ -212,7 +218,7 @@ export class ThreeToJolt {
         // add the body to the physics sim
         this.physics.addPhysicsBody(body);
         // map the mesh to the body in the hash map
-        this.threeToJoltBodyHashMap.set(mesh, body);
+        this.threeToJoltBodyHashMap.set(meshOrGroup, body);
     }
 
     // updates three objs and their corresponding physics objs
@@ -223,36 +229,76 @@ export class ThreeToJolt {
         // essentially we lose reference to the 'this' keyword if we pass this function into a callback
         this.physics.update(() => {
             this.threeToJoltBodyHashMap.forEach((joltBody: JOLT.Body, threeObj: THREE.Object3D) => {
-                /*
-                    get the position and rot of the jolt body
 
-                    NOTE: do not garbage collect these values, they are a singular instance and will
-                    probably cause weird bugs if you mutate or destroy the position/rotation
-                */
-                const bodyPosJolt: JOLT.RVec3 = joltBody.GetPosition();
-                const bodyRotJolt: JOLT.Quat = joltBody.GetRotation();
+                // handle additional logic for dynamic jolt bodies
+                if (joltBody.GetMotionType() === Jolt.EMotionType_Dynamic)
+                    this.adjustVelocityOfDynamicBody(joltBody);
 
-                // convert them into THREE position and rot classes
-                const bodyPosThree: THREE.Vector3 = getThreeVec3(bodyPosJolt);
-                const bodyRotThree: THREE.Quaternion = getThreeQuat(bodyRotJolt);
-
-                // Jolt returns world transforms; Three children use parent-local
-                // transforms. Convert back before the GLB parent applies its scale.
-                if (threeObj.parent !== null) {
-                    threeObj.parent.worldToLocal(bodyPosThree);
-                    const parentRotation = new THREE.Quaternion();
-                    threeObj.parent.getWorldQuaternion(parentRotation);
-                    bodyRotThree.premultiply(parentRotation.invert());
-                }
-                threeObj.position.copy(bodyPosThree);
-                threeObj.quaternion.copy(bodyRotThree);
+                // copy the jolt body's transforms to the three obj
+                this.copyJoltTransformsToThree(joltBody, threeObj);
             });
         });
     }
 
+    // adjust the velocity of a dynamic body (to prevent tunneling in case they go a bit too fast)
+    private adjustVelocityOfDynamicBody(
+        joltBody: JOLT.Body,
+        // this threshold will determine when we should actually adjust the velocity, this is in units of meters/frame
+        velocityThreshold: number = 10
+    ): void {
+        // get the current velocity of the body
+        const bodyVelocity: JOLT.Vec3 = joltBody.GetLinearVelocity();
+        // if the velocity's magnitude is greater than the threshold scaled so that the object will move the 
+        // velocity threshold in the next frame
+        if (bodyVelocity.Length() > velocityThreshold * (1 / this.timeDelta.current)) {
+            // retrieve the non clipping velocity of the item (this will be a braod query)
+            const adjustedVelocity: JOLT.Vec3 = this.physics.getNonClippingVelocityBroad(
+                joltBody, bodyVelocity
+            );
+            // set this as the new linear velocity
+            joltBody.SetLinearVelocity(adjustedVelocity);
+            // clean up the adjusted velocity after setting
+            this.physics.cleanUp(adjustedVelocity);
+        }
+    }
+
+    // copies the jolt body's transforms onto the three obj so both objs are synced
+    private copyJoltTransformsToThree(joltBody: JOLT.Body, threeObj: THREE.Object3D): void {
+        /*
+            get the position and rot of the jolt body
+
+            NOTE: do not garbage collect these values, they are a singular instance and will
+            probably cause weird bugs if you mutate or destroy the position/rotation
+        */
+        const bodyPosJolt: JOLT.RVec3 = joltBody.GetPosition();
+        const bodyRotJolt: JOLT.Quat = joltBody.GetRotation();
+
+        // convert them into THREE position and rot classes
+        const bodyPosThree: THREE.Vector3 = getThreeVec3(bodyPosJolt);
+        const bodyRotThree: THREE.Quaternion = getThreeQuat(bodyRotJolt);
+
+        /*
+            Jolt returns world transforms; Three children use parent-local transforms. 
+            convert back before the parent applies its scale.
+        */
+        if (threeObj.parent !== null) {
+            // get the local pos in parent space
+            threeObj.parent.worldToLocal(bodyPosThree);
+
+            // get the local rot in parent space
+            const parentRotation = new THREE.Quaternion();
+            threeObj.parent.getWorldQuaternion(parentRotation);
+            bodyRotThree.premultiply(parentRotation.invert());
+        }
+
+        // set the pos and quats
+        threeObj.position.copy(bodyPosThree);
+        threeObj.quaternion.copy(bodyRotThree);
+    }
+
     /* 
         manually updates the jolt body connected to the given three body either through non physics means (e.g. changing pos 
-        and rot directly) or by physics means (e.g. changing its velocity/angular velocity/force)
+        and rot directly) and/or by physics means (e.g. changing its velocity/angular velocity/force)
 
         we don't have to worry about the object rendering on the three js end as the threeToJolt update loop handles that
     */
@@ -302,8 +348,9 @@ export class ThreeToJolt {
                 rotJolt,
             );
         }
+
         // deal with the physics update of the body here
-        else if (physics !== null) {
+        if (physics !== null) {
             // destructure the properties from the physics obj
             const {velocity, angularVelocity, force, preserveGravity} = physics;
 

@@ -18,7 +18,7 @@ export class MKInteractionController extends InteractionControllerBase {
     constructor(
         interactionOrigin: MKDolly, 
         threeToJolt: ThreeToJolt,
-        sceneObjs: THREE.Object3D[],
+        interactableObjs: THREE.Object3D[],
         timeDelta: {current: number},
         djangoConfig: HTMLDivElement | null,
 
@@ -28,7 +28,7 @@ export class MKInteractionController extends InteractionControllerBase {
         crosshairDist: number
     ) {
         // init the base class/interface
-        super(threeToJolt, sceneObjs, timeDelta, raycastNear, raycastFar);
+        super(threeToJolt, interactableObjs, timeDelta, raycastNear, raycastFar);
 
         // init other references
         this.interactionOrigin = interactionOrigin;
@@ -169,25 +169,49 @@ export class MKInteractionController extends InteractionControllerBase {
             if (closestRaycastedIntersection === undefined)
                 return;
 
+            // extract some metadata from the raycasted obj
+
             /*
-                set the obj to the global activeInteraction var along with some other metadata
-                make sure to clone any quaternions/vector3s/matrices cause they're reference types and mutating 
-                them directly can cause unaffected side effects
+                raycasting actually checks objects recursively for any raycast hits
+                
+                because of that, the actual raycasted obj that we hit maybe the child of one the objs in
+                our interactable scene objs array (given that the element is actually a group instead of an 
+                actual mesh, which is what raycasting actually hits)
+
+                we need the actual obj in the array, not the child, so we have to recursively find the parent
+                that is included the interactable scene objs array
             */
-            const raycastedObj: THREE.Object3D = closestRaycastedIntersection.object;
-            // get the world matrix of the raycasted obj
-            const raycastedObjWorldMatrix: THREE.Matrix4 = raycastedObj.matrixWorld.clone();
+            let targetObj: THREE.Object3D = closestRaycastedIntersection.object;
+            /*
+                sometimes the scene objs array may be updated
+                
+                to account for this, we'll create a new set of the most up to date scene objs 
+                (union would work if we had an existing set but it's okay, this works more or less the same)
+            */
+            const interactableSceneObjsSet: Set<THREE.Object3D> = new Set(this.interactableSceneObjs);
+            while (!interactableSceneObjsSet.has(targetObj)) {
+
+                if (targetObj.parent === null) {
+                    console.warn("This object doesn't have a parent: ", targetObj);
+                    return;
+                }   
+
+                targetObj = targetObj.parent;
+            }
+
+            // get the world matrix of the target obj
+            const targetObjWorldMatrix: THREE.Matrix4 = targetObj.matrixWorld.clone();
             // get the world matrix of the interaction origin's camera 
             const originWorldMatrix: THREE.Matrix4 = this.interactionOrigin.cam.matrixWorld.clone();
-            // get the local matrix of the raycasted obj from the given origin and raycasted obj world matrices
-            const initialLocalMatrix: THREE.Matrix4 = originWorldMatrix.invert().multiply(raycastedObjWorldMatrix);
+            // get the local matrix of the target obj from the given origin and raycasted obj world matrices
+            const initialLocalMatrix: THREE.Matrix4 = originWorldMatrix.invert().multiply(targetObjWorldMatrix);
 
-            // also extract the world position from the raycasted obj
-            const raycastedObjWorldPos: THREE.Vector3 = new THREE.Vector3();
-            raycastedObj.getWorldPosition(raycastedObjWorldPos);
+            // also extract the world position from the target obj
+            const targetObjWorldPos: THREE.Vector3 = new THREE.Vector3();
+            targetObj.getWorldPosition(targetObjWorldPos);
 
             this.activeInteraction = {
-                intersection: closestRaycastedIntersection, 
+                obj: targetObj, 
                 /*
                     since both matrices are in world space and we need the raycasted world matrix to be represented 
                     in local space (of the interaction origin) we multiply the inverse of the interaction origin matrix 
@@ -205,14 +229,14 @@ export class MKInteractionController extends InteractionControllerBase {
                     in the case that there are positions representing opposite directions, the old recorded positions 
                     would be cleared
                 */
-                previousWorldPositions: [raycastedObjWorldPos],
+                previousWorldPositions: [targetObjWorldPos],
                 // we're not using current hold dist right now so we'll keep the value null
                 currentHoldDist: null
             };
 
             // also handle the physics here
             // essentially just pause the physics for the physics obj associated with this raycasted obj
-            this.threeToJolt.pausePhysicsForThreeObj(raycastedObj, true);
+            this.threeToJolt.pausePhysicsForThreeObj(targetObj, true);
         }
         // if key was pressed and we are holding something
         else if (
@@ -220,22 +244,19 @@ export class MKInteractionController extends InteractionControllerBase {
             this.activeInteraction !== null
         ) {
             // destructure the needed properties
-            const {intersection, previousWorldPositions} = this.activeInteraction;
-
-            // get the interacted obj
-            const interactedObj: THREE.Object3D = intersection.object;
+            const {obj, previousWorldPositions} = this.activeInteraction;
 
             // get the velocity the obj is supposed to be at when it is released
-            const throwVelocity: THREE.Vector3 = this.getThrowVelocity(interactedObj, previousWorldPositions, 3);
+            const throwVelocity: THREE.Vector3 = this.getThrowVelocity(obj, previousWorldPositions, 3);
 
             // apply the new velocity to the interacted obj
             this.threeToJolt.updateThreeToJoltBody(
-                interactedObj,
+                obj,
                 null,
                 {velocity: throwVelocity, angularVelocity: null, force: null, preserveGravity: false}
             );
             // resume the physics body associated with this obj
-            this.threeToJolt.resumePhysicsForThreeObj(interactedObj);
+            this.threeToJolt.resumePhysicsForThreeObj(obj);
 
             // set the active interaction var to null (essentially dropping the object)
             this.activeInteraction = null;
@@ -251,7 +272,7 @@ export class MKInteractionController extends InteractionControllerBase {
             return;
 
         // destructure the needed properties from the active interaction obj
-        const {intersection, initialLocalMatrix, previousWorldPositions} = this.activeInteraction;
+        const {obj, initialLocalMatrix, previousWorldPositions} = this.activeInteraction;
 
         // get the new pos/rot/scale of the active interaction obj
         const newTransforms: {
@@ -263,12 +284,10 @@ export class MKInteractionController extends InteractionControllerBase {
 
         // get the velocity the obj should be going to reach the new pos in the next frame
 
-        // get the interacted obj
-        const interactedObj: THREE.Object3D = intersection.object;
         // create a vector3 to store the interacted obj's current world pos
         const currentInteractedObjWorldPos: THREE.Vector3 = new THREE.Vector3();
         // get the world position
-        interactedObj.getWorldPosition(currentInteractedObjWorldPos);
+        obj.getWorldPosition(currentInteractedObjWorldPos);
         // now get the velocity to go from the obj's current pos to the new pos, scaled by the current timeDelta
         const velocity: THREE.Vector3 = getVelocity(
             currentInteractedObjWorldPos, 
@@ -279,10 +298,10 @@ export class MKInteractionController extends InteractionControllerBase {
         // update the world pos array with the world pos of the current interacted obj
         this.updateWorldPosArray(currentInteractedObjWorldPos, previousWorldPositions);
 
-        // finally update the jolt body with the given velocity
+        // finally update the jolt body with the given velocity and the new quaternion
         this.threeToJolt.updateThreeToJoltBody(
-            interactedObj,
-            null,
+            obj,
+            {position: null, rotation: newTransforms.newQuat},
             {velocity: velocity, angularVelocity: null, force: null, preserveGravity: false}
         );
     }

@@ -4,7 +4,7 @@ import { getVelocity } from "./utils.ts";
 
 // this represents the metadata surrounding an actively interacted obj
 export interface ActiveInteraction {
-    intersection: THREE.Intersection, 
+    obj: THREE.Object3D, 
     initialLocalMatrix: THREE.Matrix4,
     previousWorldPositions: THREE.Vector3[],
     currentHoldDist: number | null
@@ -21,7 +21,7 @@ export abstract class InteractionControllerBase {
 
     constructor(
         threeToJolt: ThreeToJolt,
-        sceneObjs: THREE.Object3D[],
+        interactableObjs: THREE.Object3D[],
         timeDelta: {current: number},
 
         raycastNear: number = 0,
@@ -29,7 +29,7 @@ export abstract class InteractionControllerBase {
     ) {
         // references
         this.threeToJolt = threeToJolt;
-        this.interactableSceneObjs = sceneObjs;
+        this.interactableSceneObjs = interactableObjs;
         this.timeDelta = timeDelta;
 
         // params

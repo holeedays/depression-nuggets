@@ -29,7 +29,7 @@ export class VRInteractionController extends InteractionControllerBase {
     constructor(
         dolly: VRDolly,
         threeToJolt: ThreeToJolt,
-        sceneObjs: THREE.Object3D[],
+        interactableObjs: THREE.Object3D[],
         timeDelta: {current: number},
 
         raycastNear: number,
@@ -40,7 +40,7 @@ export class VRInteractionController extends InteractionControllerBase {
         holdIncrementRate: number
     ) {
         // init the base class/interface
-        super(threeToJolt, sceneObjs, timeDelta, raycastNear, raycastFar);
+        super(threeToJolt, interactableObjs, timeDelta, raycastNear, raycastFar);
 
         // set the additional references
         this.dolly = dolly;
@@ -223,7 +223,7 @@ export class VRInteractionController extends InteractionControllerBase {
             if (
                 left !== null && 
                 right !== null &&
-                left.intersection.object === right.intersection.object
+                left.obj === right.obj
             ) {
                 // deactivate the interaction for the right controller
                 this.deactivateInteraction(right);
@@ -267,7 +267,7 @@ export class VRInteractionController extends InteractionControllerBase {
             if (
                 left !== null && 
                 right !== null &&
-                left.intersection.object === right.intersection.object
+                left.obj === right.obj
             ) {
                 // deactivate the interaction for the left controller
                 this.deactivateInteraction(left);
@@ -298,36 +298,64 @@ export class VRInteractionController extends InteractionControllerBase {
         if (closestRaycastIntersection === undefined)
             return null;
 
+        /*
+            retrieve the target obj (either the raycasted obj directly or its ancestor [whatever is in the interacted
+            scene objs array, that's the obj we want])
+        */
+
+        /*
+            raycasting actually checks objects recursively for any raycast hits
+            
+            because of that, the actual raycasted obj that we hit maybe the child of one the objs in
+            our interactable scene objs array (given that the element is actually a group instead of an 
+            actual mesh, which is what raycasting actually hits)
+
+            we need the actual obj in the array, not the child, so we have to recursively find the parent
+            that is included the interactable scene objs array
+        */
+        let targetObj: THREE.Object3D = closestRaycastIntersection.object;
+        /*
+            sometimes the scene objs array may be updated
+            
+            to account for this, we'll create a new set of the most up to date scene objs 
+            (union would work if we had an existing set but it's okay, this works more or less the same)
+        */
+        const interactableSceneObjsSet: Set<THREE.Object3D> = new Set(this.interactableSceneObjs);
+        while (!interactableSceneObjsSet.has(targetObj)) {
+
+            if (targetObj.parent === null) {
+                console.warn("This object doesn't have a parent: ", targetObj);
+                return null;
+            }   
+
+            targetObj = targetObj.parent;
+        };
+
         // get the initial local matrix 
 
-        // get the obj from the intersection
-        const raycastedObj: THREE.Object3D = closestRaycastIntersection.object;
-        // get its world matrix 
-        const raycastedObjWorldMatrix: THREE.Matrix4 = raycastedObj.matrixWorld.clone();
-        // as well as the controller's matrix
+        const targetObjWorldMatrix: THREE.Matrix4 = targetObj.matrixWorld.clone();
         const controllerWorldMatrix: THREE.Matrix4 = controller.matrixWorld.clone();
-        // calculate the raycasted obj's local matrix (in controller's local space)
-        const initialLocalMatrix: THREE.Matrix4 = controllerWorldMatrix.invert().multiply(raycastedObjWorldMatrix);
+        const initialLocalMatrix: THREE.Matrix4 = controllerWorldMatrix.invert().multiply(targetObjWorldMatrix);
 
-        // also get the distance between the raycasted obj and the controller on pickup
+        // also get the distance between the target obj and the controller on pickup
 
-        // create Vector3's to hold the world pos of the raycasted obj and the controller
-        let raycastedObjWorldPos: THREE.Vector3 = new THREE.Vector3();
+        // create Vector3's to hold the world pos of the target obj and the controller
+        let targetObjWorldPos: THREE.Vector3 = new THREE.Vector3();
         let controllerWorldPos: THREE.Vector3 = new THREE.Vector3();
 
-        // set the world position to these Vector3's
-        raycastedObj.getWorldPosition(raycastedObjWorldPos);
+        // set the world position to these vector3's
+        targetObj.getWorldPosition(targetObjWorldPos);
         controller.getWorldPosition(controllerWorldPos);
 
         // calculate the distance between these 2 Vector3's
-        const currentHoldDist: number = raycastedObjWorldPos.distanceTo(controllerWorldPos);
+        const currentHoldDist: number = targetObjWorldPos.distanceTo(controllerWorldPos);
 
         // pause the physics for the obj, though only partially (the obj still responds to collisions)
-        this.threeToJolt.pausePhysicsForThreeObj(raycastedObj, true);
+        this.threeToJolt.pausePhysicsForThreeObj(targetObj, true);
 
         // return an active interaction obj (this will be assigned to the corresponding property in the global activeInteractions obj)
         return {
-            intersection: closestRaycastIntersection,
+            obj: targetObj,
             initialLocalMatrix: initialLocalMatrix,
             /*
                 init an array to hold the world positions the racyasted obj has been in while being held
@@ -335,7 +363,7 @@ export class VRInteractionController extends InteractionControllerBase {
                 do note this will not hold all world positions, it will only world positions in which the
                 general direction of the vectors follow the same direction
             */
-            previousWorldPositions: [raycastedObjWorldPos],
+            previousWorldPositions: [targetObjWorldPos],
             currentHoldDist: currentHoldDist
         };
     }
@@ -345,22 +373,19 @@ export class VRInteractionController extends InteractionControllerBase {
         currentActiveInteraction: ActiveInteraction
     ): null {
         // destructure the needed properties
-        const {intersection, previousWorldPositions} = currentActiveInteraction;
-        
-        // get the interacted obj
-        const interactedObj: THREE.Object3D = intersection.object;
+        const {obj, previousWorldPositions} = currentActiveInteraction;
 
         // get the velocity the obj is supposed to be at when it is released
-        const throwVelocity: THREE.Vector3 = this.getThrowVelocity(interactedObj, previousWorldPositions, 3);
+        const throwVelocity: THREE.Vector3 = this.getThrowVelocity(obj, previousWorldPositions, 3);
 
         // apply the new velocity to the interacted obj
         this.threeToJolt.updateThreeToJoltBody(
-            interactedObj,
+            obj,
             null,
             {velocity: throwVelocity, angularVelocity: null, force: null, preserveGravity: false}
         );
         // resume the physics body associated with this obj
-        this.threeToJolt.resumePhysicsForThreeObj(interactedObj);
+        this.threeToJolt.resumePhysicsForThreeObj(obj);
 
         // return null (this will be assigned to the corresponding property in the global activeInteractions obj)
         return null;
@@ -471,7 +496,7 @@ export class VRInteractionController extends InteractionControllerBase {
         currentActiveInteraction: ActiveInteraction 
     ): void {
         // destructure the needed properties 
-        const {intersection, initialLocalMatrix, previousWorldPositions, currentHoldDist} = currentActiveInteraction;
+        const {obj, initialLocalMatrix, previousWorldPositions, currentHoldDist} = currentActiveInteraction;
 
         // get the new transforms for the interactable obj
         const {newPos, newQuat, newScale} = this.getNewTransform(
@@ -480,12 +505,10 @@ export class VRInteractionController extends InteractionControllerBase {
 
         // get the velocity based on the new position of the interacted obj
 
-        // get the interacted obj
-        const interactedObj: THREE.Object3D = intersection.object;
         // create a vector3 to store the interacted obj's current world pos
         const currentInteractedObjWorldPos: THREE.Vector3 = new THREE.Vector3();
         // get the world position
-        interactedObj.getWorldPosition(currentInteractedObjWorldPos);
+        obj.getWorldPosition(currentInteractedObjWorldPos);
         // now get the velocity to go from the obj's current pos to the new pos, scaled by the current timeDelta
         const velocity: THREE.Vector3 = getVelocity(currentInteractedObjWorldPos, newPos, this.timeDelta.current);
 
@@ -494,8 +517,8 @@ export class VRInteractionController extends InteractionControllerBase {
 
         // finally update the physics body associated with this obj 
         this.threeToJolt.updateThreeToJoltBody(
-            interactedObj, 
-            null,
+            obj, 
+            {position: null, rotation: newQuat},
             {velocity: velocity, angularVelocity: null, force: null, preserveGravity: false}
         );
     }
@@ -536,7 +559,7 @@ export class VRInteractionController extends InteractionControllerBase {
         // if the controller is interacting with something
         else {
             // get the interacted obj
-            const interactedObj: THREE.Object3D = currentActiveInteraction.intersection.object;
+            const interactedObj: THREE.Object3D = currentActiveInteraction.obj;
             // end pos here just equals the position of the obj
             interactedObj.getWorldPosition(endPos);
         }
