@@ -92,6 +92,7 @@ export class ThreeToJolt {
         return cube;
     }
 
+    // creates a cylinder mesh and its corresponding physics body (if set)
     public createCylinder(
         dimensions: {
             halfHeight: number,
@@ -243,22 +244,24 @@ export class ThreeToJolt {
     // adjust the velocity of a dynamic body (to prevent tunneling in case they go a bit too fast)
     private adjustVelocityOfDynamicBody(
         joltBody: JOLT.Body,
-        // this threshold will determine when we should actually adjust the velocity, this is in units of meters/frame
-        velocityThreshold: number = 10
+        /*
+            this threshold will determine when we should actually adjust the velocity, this is in meters/second
+
+            though the default seems large, keep in mind that most objects in the scene can move upwards of
+            50+ meters per frame.... assuming 1/30 seconds per frame (the lower end of frame rate), you'll be going 
+            1500 m/s
+        */
+        velocityThreshold: number = 1500
     ): void {
         // get the current velocity of the body
         const bodyVelocity: JOLT.Vec3 = joltBody.GetLinearVelocity();
-        // if the velocity's magnitude is greater than the threshold scaled so that the object will move the 
-        // velocity threshold in the next frame
-        if (bodyVelocity.Length() > velocityThreshold * (1 / this.timeDelta.current)) {
-            // retrieve the non clipping velocity of the item (this will be a braod query)
-            const adjustedVelocity: JOLT.Vec3 = this.physics.getNonClippingVelocityBroad(
-                joltBody, bodyVelocity
-            );
-            // set this as the new linear velocity
-            joltBody.SetLinearVelocity(adjustedVelocity);
-            // clean up the adjusted velocity after setting
-            this.physics.cleanUp(adjustedVelocity);
+        // if the velocity's magnitude is greater than the stipulated velocity threshold segmented per frame
+        if (bodyVelocity.Length() > velocityThreshold * this.timeDelta.current) {
+            /* 
+                override its body velocity to prevent tunneling as much as possible (via a broad phase query, 
+                no narrow for now since it is a lot more computational overhead to do so for each dynamic body)
+            */
+            this.physics.overridePhysicsBody(joltBody, bodyVelocity, null, null, false, true);
         }
     }
 
@@ -312,6 +315,7 @@ export class ThreeToJolt {
             velocity: THREE.Vector3 | null,
             angularVelocity: THREE.Vector3 | null,
             force: THREE.Vector3 | null,
+            narrowPhaseCheck: boolean,
             preserveGravity: boolean
         } | null
     ): void {
@@ -352,7 +356,7 @@ export class ThreeToJolt {
         // deal with the physics update of the body here
         if (physics !== null) {
             // destructure the properties from the physics obj
-            const {velocity, angularVelocity, force, preserveGravity} = physics;
+            const {velocity, angularVelocity, force, narrowPhaseCheck: narrowCheck, preserveGravity} = physics;
 
             // get the velocity, angular velocity, and force represented as vec3's if they are not null
             const velocityJolt: JOLT.Vec3 | null = velocity === null ? null : getJoltVec3(velocity);
@@ -365,6 +369,7 @@ export class ThreeToJolt {
                 velocityJolt, 
                 angularVelocityJolt,
                 forceJolt,
+                narrowCheck,
                 preserveGravity
             );
         }

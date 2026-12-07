@@ -2,3 +2,8 @@
     margin: 0px;
     padding: 0px;
 }
+
+body {
+    /* VR button causes some horizontal and vertical scroll, overflow: hidden the scrollbars from appearing */
+    overflow: hidden;
+}

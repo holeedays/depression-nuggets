@@ -263,7 +263,17 @@ export class VRMovementController extends MovementControllerBase {
         this.threeToJolt.updateThreeToJoltBody(
             this.movementObject.body,
             null,
-            {velocity: velocity, angularVelocity: null, force: null, preserveGravity: true}
+            {
+                velocity: velocity, 
+                /*
+                    also prevent any unwanted rotation from collisions (degree of freedom is restricted to y axis
+                    but that still implicates that the player obj can rotate uncontrollably on the y axis when hit)
+                */
+                angularVelocity: new THREE.Vector3(), 
+                force: null, 
+                narrowPhaseCheck: true, 
+                preserveGravity: true
+            }
         );
     }   
 }

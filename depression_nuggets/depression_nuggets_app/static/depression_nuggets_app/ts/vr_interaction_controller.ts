@@ -382,7 +382,14 @@ export class VRInteractionController extends InteractionControllerBase {
         this.threeToJolt.updateThreeToJoltBody(
             obj,
             null,
-            {velocity: throwVelocity, angularVelocity: null, force: null, preserveGravity: false}
+            {
+                velocity: throwVelocity, 
+                angularVelocity: null, 
+                force: null, 
+                // velocity check will be broadphase query instead of a narrow phase one 
+                narrowPhaseCheck: false, 
+                preserveGravity: false
+            }
         );
         // resume the physics body associated with this obj
         this.threeToJolt.resumePhysicsForThreeObj(obj);
@@ -519,7 +526,13 @@ export class VRInteractionController extends InteractionControllerBase {
         this.threeToJolt.updateThreeToJoltBody(
             obj, 
             {position: null, rotation: newQuat},
-            {velocity: velocity, angularVelocity: null, force: null, preserveGravity: false}
+            {
+                velocity: velocity, 
+                angularVelocity: null, 
+                force: null, 
+                narrowPhaseCheck: true, 
+                preserveGravity: false
+            }
         );
     }
 

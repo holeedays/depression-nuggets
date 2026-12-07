@@ -253,7 +253,14 @@ export class MKInteractionController extends InteractionControllerBase {
             this.threeToJolt.updateThreeToJoltBody(
                 obj,
                 null,
-                {velocity: throwVelocity, angularVelocity: null, force: null, preserveGravity: false}
+                {
+                    velocity: throwVelocity, 
+                    angularVelocity: null, 
+                    force: null, 
+                    // for the velocity check, we will use a broad phase query check instead of a narrow phase one
+                    narrowPhaseCheck: false, 
+                    preserveGravity: false
+                }
             );
             // resume the physics body associated with this obj
             this.threeToJolt.resumePhysicsForThreeObj(obj);
@@ -302,7 +309,7 @@ export class MKInteractionController extends InteractionControllerBase {
         this.threeToJolt.updateThreeToJoltBody(
             obj,
             {position: null, rotation: newTransforms.newQuat},
-            {velocity: velocity, angularVelocity: null, force: null, preserveGravity: false}
+            {velocity: velocity, angularVelocity: null, force: null, narrowPhaseCheck: true, preserveGravity: false}
         );
     }
 

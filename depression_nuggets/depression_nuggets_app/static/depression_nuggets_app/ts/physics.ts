@@ -282,12 +282,19 @@ export class Physics {
         this.cleanUp(...cleanUpQueue);
     }
 
-    // overrides a physics body by modifying its physics related properties
+    /*
+        overrides a physics body by modifying its physics related properties
+
+        this uses the body interface to handle updating the physics body (which is the recommended way to 
+        do it because its thread lock safe, can be updated outside of the physics steps, and wakes up the 
+        physics body compared to setting it directly on the body [which doesn't any of these things])
+    */
     public overridePhysicsBody(
         body: JOLT.Body,
         velocity: JOLT.Vec3 | null,
         angularVelocity: JOLT.Vec3 | null,
         force: JOLT.Vec3 | null,
+        narrowPhaseCheck: boolean, 
         preserveGravity: boolean
     ): void {
         if (this.bodyInterface === null) {
@@ -312,13 +319,24 @@ export class Physics {
             }
 
             /*
-                get the non clipping velocity using narrow phase queries 
+                if narrowPhaseCheck flag is true, get the non clipping velocity using narrow phase queries 
                 
                 we use narrow phase queries to allow for sliding velocity (essentially breaking the velocity down
                 into its shortened length + some velocity that is tangential [perpendicular] to the surface the obj
                 is colliding with); this sliding velocity component is not included when we do broad phase queries)
+
+                if we use broad phase queries, we will not have sliding velocity
+
+                **BIG NOTE: just because we have this check doesn't mean that the object will not clip through another
+                object; some meshes (especailly the compound shape ones I presume) are kind of weird and will clip 
+                through given a high enough velocity (and low enough frame rate)
+
             */
-            const nonClippingVelocity: JOLT.Vec3 = this.getNonClippingVelocityNarrow(body, sampledVelocity);
+            const nonClippingVelocity: JOLT.Vec3 = (
+                narrowPhaseCheck ?
+                this.getNonClippingVelocityNarrow(body, sampledVelocity) :
+                this.getNonClippingVelocityBroad(body, sampledVelocity)
+            );
             // set the linear velocity of the body
             this.bodyInterface.SetLinearVelocity(bodyID, nonClippingVelocity);
             // this.bodyInterface.SetLinearVelocity(bodyID, velocity);
