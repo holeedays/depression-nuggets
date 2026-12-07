@@ -12,6 +12,8 @@ export class VRMovementController extends MovementControllerBase {
         right: ActiveInteraction | null
     };
 
+    private currentRotDeg: THREE.Vector2 = new THREE.Vector2();
+
     private currentHorizontalSens: number;
     private maxHorizontalSens: number;
     private horizontalSensAccelerationRate: number;
@@ -138,8 +140,8 @@ export class VRMovementController extends MovementControllerBase {
             this.currentHorizontalSens = this.horizontalSens;
         }
 
-        // now calculate the rotation in degrees
-        const additionalRotationDeg: number = (
+        // now calculate the rotation in degrees and add it to the global currentRotDeg var
+        this.currentRotDeg.y += (
             // we have to evaluate if this value is equal to 0 because -shift/shift returns NaN when we divide anything by 0...
             paddleHorizontalShift === 0 ?
             0 :
@@ -147,26 +149,23 @@ export class VRMovementController extends MovementControllerBase {
             -paddleHorizontalShift/Math.abs(paddleHorizontalShift) * this.currentHorizontalSens * this.timeDelta.current
         );
 
-        // rotate the dolly body by the rotation 
+        /*
+            convert the rotation into separate eulers for each axes then convert it to quats
 
-        // get the additional rotation in terms of a quaternion
-        const additionalRot: THREE.Quaternion = (
-            new THREE.Quaternion().setFromEuler(
-                new THREE.Euler(0, additionalRotationDeg * Math.PI/180, 0)
-            )
+            for our case, the controller will only rotate around the y axis, the actual rotation along the x axis
+            will simply be done so by the user
+        */
+        const eulerRotY: THREE.Euler = new THREE.Euler(
+            0, 
+            (this.camStartingRotDeg.y + this.currentRotDeg.y) * Math.PI/180, 
+            0
         );
+        const quatRotY: THREE.Quaternion = new THREE.Quaternion().setFromEuler(eulerRotY);
 
-        // get the current world rotation of the body
-        const bodyCurrentWorldRot: THREE.Quaternion = new THREE.Quaternion();
-        this.movementObject.body.getWorldQuaternion(bodyCurrentWorldRot);
-
-        // calculate the net rot
-        const netRot: THREE.Quaternion = bodyCurrentWorldRot.multiply(additionalRot);
-
-        // set the body to the net rotation
+        // set the body to this updated rotation
         this.threeToJolt.updateThreeToJoltBody(
             this.movementObject.body,
-            {position: null, rotation: netRot},
+            {position: null, rotation: quatRotY},
             null
         );
     }

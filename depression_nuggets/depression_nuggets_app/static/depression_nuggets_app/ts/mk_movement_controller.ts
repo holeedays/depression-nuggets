@@ -151,23 +151,34 @@ export class MKMovementController extends MovementControllerBase {
         }
 
         // update the delta based on the mouse delta
-        // make sure to clamp the value for the y delta (rotation around the x axis in euler coords) to prevent disorienting the user
+
+        /*
+            make sure to clamp the value for the y delta (rotation around the x axis in euler coords) to prevent disorienting the user
+            
+            since we added a camStartingRotDeg property to the movement controller base class (which determines the 
+            starting point of the rotation, we have to subtract the standard [-90,90] rotation range on the x axis from
+            the cam's starting rot along the x axis)
+        */
         this.totalMouseDelta.y = clamp(
             this.totalMouseDelta.y - this.mouseDelta.y * this.verticalSens * this.timeDelta.current,
-            -90,
-            90
+            -90 - this.camStartingRotDeg.x,
+            90 - this.camStartingRotDeg.x
         );
         this.totalMouseDelta.x -= this.mouseDelta.x * this.horizontalSens * this.timeDelta.current;
 
-        // get the euler representation of the rotations
-        // NOTE: they are in radians so we have to convert the values here
+        /*
+            get the euler representation of the rotations
+            NOTE: they are in radians so we have to convert the values here
+
+            equations are: initialStartingRot + mouseDelta converted to radians
+        */
         const eulerRotY: THREE.Euler = new THREE.Euler(
             0, 
-            this.totalMouseDelta.x * Math.PI/180, // rot around the y axis 
+            (this.camStartingRotDeg.y + this.totalMouseDelta.x) * Math.PI/180, // rot around the y axis 
             0
         ); 
         const eulerRotX: THREE.Euler = new THREE.Euler(
-            this.totalMouseDelta.y * Math.PI/180, // rot around the x axis
+            (this.camStartingRotDeg.x + this.totalMouseDelta.y) * Math.PI/180, // rot around the x axis
             0,
             0
         ); 

@@ -163,9 +163,9 @@ export class ThreeToJolt {
         return cylinder;
     }
 
-    // creates a body from a given three mesh or group
-    public createPhysicsBodyForMeshOrGroup(
-        meshOrGroup: THREE.Mesh | THREE.Group,
+    // creates a body from a given three mesh or object (obj could mean mesh, group, or anything else)
+    public createPhysicsBodyForMeshOrObject(
+        meshOrObj: THREE.Mesh | THREE.Object3D,
         motionType: JOLT.EMotionType, 
         layer: number,
         mass: number, 
@@ -178,24 +178,24 @@ export class ThreeToJolt {
             return ;
         }
 
-        // create the shape from the given mesh (convex hull shape) or group (compound convex hull shape)
+        // create the shape from the given mesh (convex hull shape) or object (compound convex hull shape)
         const shape: JOLT.Shape | null = (
-            meshOrGroup instanceof THREE.Mesh ? 
-            this.physics.createShapeForMesh(meshOrGroup) :
-            this.physics.createShapeForGroup(meshOrGroup)
+            meshOrObj instanceof THREE.Mesh ? 
+            this.physics.createShapeForMesh(meshOrObj) :
+            this.physics.createShapeForObject(meshOrObj)
         );
         if (shape === null) {
-            console.warn("Could not create a shape from mesh or group: ", meshOrGroup);
+            console.warn("Could not create a shape from mesh or object: ", meshOrObj);
             return;
         }
 
-        // get the mesh or group's world position (will be converted to jolt rvec dataype)
+        // get the mesh or object's world position (will be converted to jolt rvec dataype)
         const meshWorldPos: THREE.Vector3 = new THREE.Vector3();
-        meshOrGroup.getWorldPosition(meshWorldPos);
+        meshOrObj.getWorldPosition(meshWorldPos);
 
-        // get the mesh or group's world rotation (will be converted to jolt quat dataype)
+        // get the mesh or object's world rotation (will be converted to jolt quat dataype)
         const meshWorldRot: THREE.Quaternion = new THREE.Quaternion();
-        meshOrGroup.getWorldQuaternion(meshWorldRot);
+        meshOrObj.getWorldQuaternion(meshWorldRot);
 
         // create the jolt body
         const body: JOLT.Body | null = this.physics.createBodyFromShape(
@@ -217,8 +217,8 @@ export class ThreeToJolt {
 
         // add the body to the physics sim
         this.physics.addPhysicsBody(body);
-        // map the mesh to the body in the hash map
-        this.threeToJoltBodyHashMap.set(meshOrGroup, body);
+        // map the mesh/obj to the body in the hash map
+        this.threeToJoltBodyHashMap.set(meshOrObj, body);
     }
 
     // updates three objs and their corresponding physics objs
@@ -231,7 +231,7 @@ export class ThreeToJolt {
             this.threeToJoltBodyHashMap.forEach((joltBody: JOLT.Body, threeObj: THREE.Object3D) => {
 
                 // handle additional logic for dynamic jolt bodies
-                if (joltBody.GetMotionType() === Jolt.EMotionType_Dynamic)
+                if (joltBody.GetMotionType() === Jolt.EMotionType_Dynamic) 
                     this.adjustVelocityOfDynamicBody(joltBody);
 
                 // copy the jolt body's transforms to the three obj

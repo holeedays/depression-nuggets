@@ -101,6 +101,18 @@ export class Physics {
         this.settings = null;
         this.physicsSystem = this.jolt.GetPhysicsSystem();
         this.bodyInterface = this.physicsSystem.GetBodyInterface();
+
+        // misc setups here...
+
+        /*
+            we're just changing the penetration distance here (basically how much physics bodies can 
+            intersect with one another)
+
+            adjusting the penetration can help with very thin colliders from being buried in other colliders
+        */
+        const physicsSettings: JOLT.PhysicsSettings = this.physicsSystem.GetPhysicsSettings();
+        physicsSettings.mPenetrationSlop = 0.0001;
+        this.physicsSystem.SetPhysicsSettings(physicsSettings);
     }
 
     // basically just determines what can collide with what based on their layer
@@ -974,8 +986,13 @@ export class Physics {
         return shapeResult.Get();
     }
 
-    // creates a shape from the given three group
-    public createShapeForGroup(group: THREE.Group): JOLT.Shape | null {
+    /*
+        creates a shape from any given three obj
+
+        this is a generic fn compared to createShapeForMesh() and will build a compound shape vs a standard
+        convex hull shape
+    */
+    public createShapeForObject(obj: THREE.Object3D): JOLT.Shape | null {
         // since a group contains many different meshes, the shape created must be a compound shape
         const shapeSettings: JOLT.StaticCompoundShapeSettings = new Jolt.StaticCompoundShapeSettings();
 
@@ -984,7 +1001,7 @@ export class Physics {
         const joltQuat: JOLT.Quat = new Jolt.Quat();
 
         // make sure all world matrices are updated
-        group.updateWorldMatrix(true, true);
+        obj.updateWorldMatrix(true, true);
 
         /*
             extract the pos and rot from the group 
@@ -992,8 +1009,8 @@ export class Physics {
             when we add a shape to a compound jolt shape, we need to express the rot and pos of the 
             child mesh in the group's local space hence we have to do the inverse formulas with the world pos
         */
-        const groupPos: THREE.Vector3 = group.getWorldPosition(new THREE.Vector3());
-        const groupRot: THREE.Quaternion = group.getWorldQuaternion(new THREE.Quaternion());
+        const groupPos: THREE.Vector3 = obj.getWorldPosition(new THREE.Vector3());
+        const groupRot: THREE.Quaternion = obj.getWorldQuaternion(new THREE.Quaternion());
 
         /*
             get the inverse (world to group) of the pos and rot of the group ONLY 
@@ -1014,7 +1031,7 @@ export class Physics {
         const meshLocalRot: THREE.Quaternion = new THREE.Quaternion();
 
         // now traverse the group
-        group.traverse((child: THREE.Object3D) => {
+        obj.traverse((child: THREE.Object3D) => {
             // only create shapes for meshes as they are the only things that actually contain geometry
             if (!(child instanceof THREE.Mesh))
                 return;
@@ -1049,7 +1066,7 @@ export class Physics {
             just return null
         */
         if (!shapeResult.IsValid()) {
-            console.warn("Could not create a valid shape from the vertices of the given group: ", group);
+            console.warn("Could not create a valid shape from the vertices of the given group: ", obj);
             return null;
         }
 
@@ -1100,6 +1117,7 @@ export class Physics {
         let creationSettings: JOLT.BodyCreationSettings = new Jolt.BodyCreationSettings(
             shape, worldPosition, worldRotation, motionType, layer
         );
+
         // modify the misc physics related params as well 
         creationSettings.mMassPropertiesOverride.mMass = mass;
         creationSettings.mRestitution = restitution;

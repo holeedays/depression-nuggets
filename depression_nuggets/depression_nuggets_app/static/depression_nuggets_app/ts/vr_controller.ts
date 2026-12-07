@@ -55,10 +55,6 @@ export class VRController {
     private interactionController: VRInteractionController;
     private movementController: VRMovementController;
 
-    get Dolly(): VRDolly {
-        return this.dolly;
-    }
-    
     constructor(
         renderer: THREE.WebGLRenderer,
         timeDelta: {current: number},
@@ -92,15 +88,15 @@ export class VRController {
         } = {
             verticalSens: 30,
             horizontalSens: 40,
-            maxHorizontalSens: 70,
-            horizontalSensAccelerationRate: 1.01,
+            maxHorizontalSens: 100,
+            horizontalSensAccelerationRate: 1.05,
             horizontalSensAccelerationThreshold: 0.8,
 
             moveSpeed: 4,
             maxMoveSpeed: 8,
             moveSpeedAccelerationRate: 1.01,
             moveSpeedAccelerationThreshold: 0.8,
-            sprintSpeed: 20
+            sprintSpeed: 12
         },
         interactionSettings: {
             minHoldDist: number,
@@ -172,10 +168,20 @@ export class VRController {
         );
     }
 
+    get Dolly(): VRDolly {
+        return this.dolly;
+    }
+    get MovementController(): VRMovementController {
+        return this.movementController;
+    }
+    get InteractionController(): VRInteractionController {
+        return this.interactionController;
+    }
+
     // inits the VR controller
-    public init(VRButtonCallbackFn: (ev: MouseEvent) => void): void {
+    public init(VRSessionStartCallbackFn: () => void): void {
         // init the VR base first
-        this.initVRBase(VRButtonCallbackFn);
+        this.initVRBase(VRSessionStartCallbackFn);
         // init the controllers
         this.initControllers();
         // init the interaction controller
@@ -185,15 +191,15 @@ export class VRController {
     }
 
     // inits the base features to allow VR to occur 
-    private initVRBase(VRButtonCallbackFn: (ev: MouseEvent) => void): void {
+    private initVRBase(VRSessionStartCallbackFn: () => void): void {
         // set up renderer
         this.renderer.xr.enabled = true;
         // this increases resolution on the quest
         this.renderer.xr.setFramebufferScaleFactor(2.0);
+        // add a callback when render session starts (this is for updating states in the code)
+        this.renderer.xr.addEventListener("sessionstart", () => VRSessionStartCallbackFn());
         // create a VR button
         const VRHTMLButton: HTMLElement = VRButton.createButton(this.renderer);
-        // add a callback when the button is click (this is for updating states in the code)
-        VRHTMLButton.addEventListener("click", VRButtonCallbackFn);
         // add the button to the body
         document.body.append(VRHTMLButton);
     }
@@ -273,6 +279,13 @@ export class VRController {
         const lineMaterial: THREE.LineBasicMaterial = new THREE.LineBasicMaterial({color: color});
         const line: THREE.Line = new THREE.Line(geometry, lineMaterial);
         line.name = "line";
+        /*
+            sometimes the raycast geometry dissappears even though it's not supposed to (for example, standing
+            in front of a mesh and then the line just dissappears)
+
+            setting frustumCalled to false resolves it
+        */
+        line.frustumCulled = false;
 
         // DO NOT SET SCALE, STUFF WILL BREAK
         // line.scale.z = 100;
@@ -329,15 +342,13 @@ export class VRController {
 
     // pass this into the render update loop
     public update(): void {
-        const XRSession: XRSession | null = this.renderer.xr.getSession();
-        if (XRSession === null) {
-            console.warn("XR session doesn't exist");
+        const session: XRSession | null = this.renderer.xr.getSession();
+        if (session === null)
             return;
-        }
 
         // update the interaction controller
-        this.interactionController.update(XRSession);
+        this.interactionController.update(session);
         // update the movement controller
-        this.movementController.update(XRSession);
+        this.movementController.update(session);
     }
 }

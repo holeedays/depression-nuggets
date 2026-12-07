@@ -564,12 +564,18 @@ export class VRInteractionController extends InteractionControllerBase {
             interactedObj.getWorldPosition(endPos);
         }
 
+        // receive the corresponding raycaster geometry
         const raycaster: THREE.Line = controller.raycasterGeometry;
+        // set the new start and end points
         raycaster.geometry.setFromPoints([startPos, endPos]);
+        // retrieve the position atrribute
         const bufferAttrib: THREE.BufferAttribute | THREE.InterleavedBufferAttribute = (
             raycaster.geometry.getAttribute("position")
         );
+        // flag that it needs to be updated
         bufferAttrib.needsUpdate = true;
+        // recompute the bounds around the altered geometry (this is for aiding three js to properly render stuff)
+        raycaster.geometry.computeBoundingSphere();
     }
 
     // calculates and returns the new pos, quat, scale of the interacted obj of the given local matrix and hold dist
