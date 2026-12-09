@@ -74,5 +74,7 @@ python manage.py runserver
 // or 'python3 manage.py runserver'
 ```
 
-## NOTES
-- Do note that the VR setup doesn't actually work with meta quest *(either through **SteamVR** or **Meta Horizon Link**)*. This is a known issue with chrome *(and edge since they share the same engine and WEBGL implementation)*. To avoid having a headache, it's advised to host a local server and join it through the native browser on the VR device itself.
+## Notes
+- Do note that the VR setup doesn't actually work with meta quest if you use middleware *(e.g. through **SteamVR** or **Meta Horizon Link**)*
+    - This is a known issue with chrome *(and edge since they share the same engine and WEBGL implementation)* 
+    - To avoid having a headache, it's advised to host a local server through something like **port forwarding** or **dev tunnels** to join it through the native browser on the VR directly
